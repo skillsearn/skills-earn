@@ -146,7 +146,7 @@ export function Badge({ tone = 'slate', children }: { tone?: keyof typeof badgeT
 
 const statusTone: Record<string, keyof typeof badgeTones> = {
   paid: 'green', credited: 'green', active: 'green', approved: 'sky', processed: 'green',
-  pending: 'amber', requested: 'amber', under_review: 'amber', processing: 'sky',
+  pending: 'amber', requested: 'amber', under_review: 'amber', processing: 'sky', partially_paid: 'amber',
   failed: 'rose', rejected: 'rose', suspended: 'rose', cancelled: 'slate', skipped: 'slate', not_applicable: 'slate',
 };
 export const StatusBadge = ({ status }: { status: string }) => <Badge tone={statusTone[status] ?? 'slate'}>{humanize(status)}</Badge>;

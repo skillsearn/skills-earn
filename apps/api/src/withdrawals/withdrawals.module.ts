@@ -18,6 +18,7 @@ export class RequestWithdrawalDto {
   @IsOptional() @IsBoolean() saveDetails?: boolean;
 }
 
+// partially_paid is reached only through recorded payments, never by a plain transition.
 export const WITHDRAWAL_STATUSES = ['requested', 'under_review', 'approved', 'processing', 'paid', 'rejected', 'failed'] as const;
 
 export class TransitionDto {
@@ -26,7 +27,15 @@ export class TransitionDto {
   @IsOptional() @IsString() @MaxLength(100) paymentReference?: string;
 }
 
-const OPEN = ['requested', 'under_review', 'approved', 'processing'];
+export class RecordPaymentDto {
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) amount: number;
+  @IsString() @MaxLength(100) paymentReference: string;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+  /** data:image/...;base64 screenshot of the transfer */
+  @IsOptional() @IsString() @MaxLength(8_000_000) proof?: string;
+}
+
+const OPEN = ['requested', 'under_review', 'approved', 'processing', 'partially_paid'];
 
 @Injectable()
 export class WithdrawalsService {
@@ -37,10 +46,9 @@ export class WithdrawalsService {
   ) {}
 
   async quote(user: AuthUser, amount: number) {
-    const [s, wallet, open] = await Promise.all([
+    const [s, wallet] = await Promise.all([
       this.settings.get('withdrawal'),
       this.supabase.rpc<{ availableBalance: number }>('wallet_summary', { p_user: user.id }),
-      this.supabase.db.from('withdrawals').select('id', { count: 'exact', head: true }).eq('user_id', user.id).in('status', OPEN),
     ]);
     const q = withdrawalQuote(amount || 0, s.chargeBps);
     const available = Number(wallet.availableBalance);
@@ -48,7 +56,6 @@ export class WithdrawalsService {
     const problems: string[] = [];
     if (!s.processingEnabled) problems.push('Withdrawals are temporarily paused');
     if (!windowOpen) problems.push(`Requests open on ${nextWindowStart(s)}`);
-    if ((open.count ?? 0) > 0) problems.push('You already have a withdrawal in progress');
     if (q.gross > 0 && q.gross < s.minAmount) problems.push(`Minimum withdrawal is ₹${s.minAmount}`);
     if (q.gross > available) problems.push('Amount exceeds available balance');
     return {
@@ -96,7 +103,8 @@ export class WithdrawalsService {
       .order('requested_at', { ascending: false })
       .range(from, to);
     if (error) throw toHttpError(error);
-    return { items: toCamel(data), total: count ?? 0, page, pageSize };
+    const summary = await this.supabase.rpc('withdrawal_totals', { p_user: user.id, p_open_only: false });
+    return { items: toCamel(data), total: count ?? 0, page, pageSize, summary };
   }
 
   async adminList(q: { status?: string; search?: string; from?: string; to?: string; page?: string; pageSize?: string }) {
@@ -125,14 +133,43 @@ export class WithdrawalsService {
         .maybeSingle(),
     ) as { user_id: string; user?: { payout_details?: Record<string, string> | null } } | null;
     if (!w) throw new NotFoundException({ code: 'WITHDRAWAL_NOT_FOUND', message: 'Withdrawal not found' });
-    const [events, ledger, wallet] = await Promise.all([
+    const [events, ledger, wallet, payments, openRequests, userTotals] = await Promise.all([
       this.supabase.db.from('withdrawal_events').select('*, actor:profiles!withdrawal_events_actor_id_fkey(user_code, full_name)')
         .eq('withdrawal_id', id).order('created_at').then(unwrap),
       this.supabase.db.from('wallet_ledger').select('*').eq('withdrawal_id', id).order('created_at').then(unwrap),
       this.supabase.rpc('wallet_summary', { p_user: w.user_id }),
+      this.supabase.db.from('withdrawal_payments').select('*, admin:profiles!withdrawal_payments_paid_by_fkey(user_code, full_name)')
+        .eq('withdrawal_id', id).order('created_at').then(unwrap),
+      this.supabase.db.from('withdrawals')
+        .select('id, requested_at, gross_amount, charge_amount, net_amount, paid_amount, status')
+        .eq('user_id', w.user_id).in('status', OPEN).order('requested_at').then(unwrap),
+      this.supabase.rpc('withdrawal_totals', { p_user: w.user_id, p_open_only: true }),
     ]);
-    const upiQrUrl = await this.uploads.signedUrl(w.user?.payout_details?.upiQrPath);
-    return toCamel({ withdrawal: w, events, ledger, wallet, upiQrUrl });
+    const [upiQrUrl, proofUrls] = await Promise.all([
+      this.uploads.signedUrl(w.user?.payout_details?.upiQrPath),
+      Promise.all((payments as { proof_path: string | null }[]).map((p) => this.uploads.signedUrl(p.proof_path))),
+    ]);
+    const paymentRows = (payments as Record<string, unknown>[]).map((p, i) => ({ ...p, proof_url: proofUrls[i] }));
+    return toCamel({ withdrawal: w, events, ledger, wallet, upiQrUrl, payments: paymentRows, userSummary: { requests: openRequests, totals: userTotals } });
+  }
+
+  async recordPayment(id: string, dto: RecordPaymentDto, actor: AuthUser) {
+    const proofPath = dto.proof ? await this.uploads.uploadImage(`withdrawal-payments/${id}`, dto.proof) : null;
+    try {
+      return toCamel(
+        await this.supabase.rpc('record_withdrawal_payment', {
+          p_id: id,
+          p_amount: dto.amount,
+          p_reference: dto.paymentReference,
+          p_actor: actor.id,
+          p_proof_path: proofPath,
+          p_note: dto.note ?? null,
+        }),
+      );
+    } catch (e) {
+      await this.uploads.remove(proofPath);
+      throw e;
+    }
   }
 
   async transition(id: string, dto: TransitionDto, actor: AuthUser) {
@@ -200,6 +237,13 @@ export class WithdrawalsController {
   @Get('admin/withdrawals/:id')
   adminDetail(@Param('id', ParseUUIDPipe) id: string) {
     return this.withdrawals.adminDetail(id);
+  }
+
+  @Roles('admin')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('admin/withdrawals/:id/payments')
+  recordPayment(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecordPaymentDto, @CurrentUser() u: AuthUser) {
+    return this.withdrawals.recordPayment(id, dto, u);
   }
 
   @Roles('admin')

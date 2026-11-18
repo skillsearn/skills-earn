@@ -32,11 +32,11 @@ is deducted at payout.
 | 3 | Is D used in generation formulas if the direct referrer is ineligible? | Yes. D, G1, G2 are *calculated* amounts and are used even when that person is skipped. Skipped money is never redistributed (spec forbids it). | |
 | 4 | Must the direct referrer hold an active package? | Setting `commission.directRequiresActivePackage` (default **true**). | `app_settings` |
 | 5 | Upgrade price difference: on prices at purchase time or today? | Current configured prices: `new.price − current.price`, which must be > 0. | payments service |
-| 6 | Upgrade commission base | `upgrade.commissionable` (default false) + `upgrade.commissionBaseBps` (% of difference). Purchaser's chain processed like a new purchase with that base. | |
+| 6 | Upgrade commission base | `upgrade.commissionable` (default **true** since 0009) + `upgrade.commissionBaseBps` (% of difference, default 100 %). Each upgrade is its own purchase, so the chain is paid on the price difference only, once (`commissions(purchase_id, level)` unique). | |
 | 7 | "Pending commission" | `commission.holdDays` (default 0). If > 0, rows are `pending` until `available_at`, then a cron job credits the wallet. | jobs |
 | 8 | Platform charge on failed/rejected payout | Not charged; full gross released (`failed_withdrawal_release`). | `transition_withdrawal` |
 | 9 | Ledger on successful payout | `withdrawal_hold_release +gross`, `successful_withdrawal −net`, `platform_charge −charge`, so the charge is its own ledger row (spec D.7) and the net effect is −gross. | |
-| 10 | Concurrent withdrawal requests | One open request per user at a time. | `request_withdrawal` |
+| 10 | Concurrent withdrawal requests | Several open requests allowed (0009). Admin may pay a request in parts (`withdrawal_payments`, status `partially_paid`); a part-paid request cannot be rejected/failed. | `record_withdrawal_payment` |
 | 11 | Course access | Tiered and inclusive: a package of level *n* unlocks courses with `min_package_level ≤ n`. | courses service |
 | 12 | Referral code mandatory? | **Mandatory** since 0005 (`registration.referralRequired`, admin-toggleable). The admin's own code (shown on the admin dashboard) is the root for members without a sponsor; the admin holds no package, so commissions to the admin are skipped. | |
 | 13 | Withdrawal window | Weekly: IST weekday `weeklyDay` (0 = Sun) for `windowDays` days. Monthly: IST day `monthlyDay` (1–28) for `windowDays` days. | `withdrawal_window_open()` |

@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, RefreshCw, Send } from 'lucide-react';
+import { Download, ImagePlus, RefreshCw, Send } from 'lucide-react';
 import { ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Button, Card, Field, FilterBar, Input, KV, Modal, PageHeader, Pagination, Select, Spinner, StatusBadge, Table, Tabs, Textarea } from '../../components/ui';
 import { api, qs } from '../../lib/api';
 import { useDebounced, usePaged } from '../../lib/hooks';
 import { formatDateTime, formatINR, humanize, LEDGER_TYPES, levelLabel } from '../../lib/format';
-import type { Commission, LedgerEntry, PayoutGatewayStatus, Purchase, Withdrawal } from '../../lib/types';
+import { imageToDataUrl } from '../../lib/image';
+import type { Commission, LedgerEntry, PayoutGatewayStatus, Purchase, Withdrawal, WithdrawalPayment, WithdrawalTotals } from '../../lib/types';
 import { commissionColumns, ledgerColumns, LevelOptions } from '../app/Income';
 import { Breakdown } from '../app/Withdrawals';
 
@@ -147,7 +148,8 @@ export function AdminCommissions() {
   const [level, setLevel] = useState('');
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
-  const list = usePaged<Commission>('admin-commissions', '/admin/commissions', { level, status, search: useDebounced(search) });
+  const [purchaseType, setPurchaseType] = useState('');
+  const list = usePaged<Commission>('admin-commissions', '/admin/commissions', { level, status, purchaseType, search: useDebounced(search) });
   const release = useMutation({ mutationFn: () => api.post<{ released: number }>('/admin/commissions/release'), onSuccess: () => qc.invalidateQueries() });
   return (
     <>
@@ -175,6 +177,11 @@ export function AdminCommissions() {
               <option value="">All</option><option value="credited">Credited</option><option value="pending">Pending</option><option value="skipped">Skipped</option>
             </Select>
           </Field>
+          <Field label="Transaction">
+            <Select value={purchaseType} onChange={(e) => setPurchaseType(e.target.value)}>
+              <option value="">All</option><option value="new">New purchase</option><option value="upgrade">Package upgrade</option>
+            </Select>
+          </Field>
         </FilterBar>
         <Table rows={list.data?.items} columns={commissionColumns(true)} />
         {list.data && <Pagination page={list.page} pageSize={list.pageSize} total={list.data.total} onPage={list.setPage} />}
@@ -188,10 +195,53 @@ type WStatus = Withdrawal['status'];
 const NEXT: Record<WStatus, { to: WStatus; label: string; variant: 'primary' | 'secondary' | 'danger' | 'success' }[]> = {
   requested: [{ to: 'under_review', label: 'Start review', variant: 'secondary' }, { to: 'approved', label: 'Approve', variant: 'primary' }, { to: 'rejected', label: 'Reject', variant: 'danger' }],
   under_review: [{ to: 'approved', label: 'Approve', variant: 'primary' }, { to: 'rejected', label: 'Reject', variant: 'danger' }],
-  approved: [{ to: 'processing', label: 'Mark processing', variant: 'secondary' }, { to: 'paid', label: 'Mark paid', variant: 'success' }, { to: 'rejected', label: 'Reject', variant: 'danger' }],
-  processing: [{ to: 'paid', label: 'Mark paid', variant: 'success' }, { to: 'failed', label: 'Payout failed', variant: 'danger' }],
-  paid: [], rejected: [], failed: [],
+  approved: [{ to: 'processing', label: 'Mark processing', variant: 'secondary' }, { to: 'rejected', label: 'Reject', variant: 'danger' }],
+  processing: [{ to: 'failed', label: 'Payout failed', variant: 'danger' }],
+  // money already went out: only further payments are possible
+  partially_paid: [], paid: [], rejected: [], failed: [],
 };
+// Statuses where the admin can record a manual (full or partial) payment.
+const PAYABLE: WStatus[] = ['requested', 'under_review', 'approved', 'processing', 'partially_paid'];
+const remainingOf = (w: Pick<Withdrawal, 'netAmount' | 'paidAmount'>) => Math.round((Number(w.netAmount) - Number(w.paidAmount ?? 0)) * 100) / 100;
+
+type WithdrawalDetail = {
+  withdrawal: Withdrawal;
+  events: { id: number; fromStatus: string | null; toStatus: string; note: string | null; createdAt: string; actor: { userCode: string } | null }[];
+  ledger: LedgerEntry[];
+  wallet: { availableBalance: number };
+  upiQrUrl: string | null;
+  payments: WithdrawalPayment[];
+  userSummary: { requests: Pick<Withdrawal, 'id' | 'requestedAt' | 'grossAmount' | 'chargeAmount' | 'netAmount' | 'paidAmount' | 'status'>[]; totals: WithdrawalTotals };
+};
+
+/** All of a member's unsettled requests added up, previous part payments subtracted. */
+function UserPayableSummary({ data, currentId }: { data: WithdrawalDetail['userSummary']; currentId: string }) {
+  const t = data.totals;
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4">
+      <h4 className="mb-2 text-sm font-semibold">Member's open withdrawals ({t.count})</h4>
+      <Table
+        rows={data.requests}
+        empty="No open requests"
+        columns={[
+          { key: 'd', header: 'Request date', render: (r) => <span className={r.id === currentId ? 'font-semibold' : ''}>{formatDateTime(r.requestedAt)}{r.id === currentId ? ' (this)' : ''}</span> },
+          { key: 'g', header: 'Request amount', className: 'text-right', render: (r) => formatINR(r.grossAmount) },
+          { key: 'n', header: 'Payable', className: 'text-right', render: (r) => formatINR(r.netAmount) },
+          { key: 'p', header: 'Paid', className: 'text-right', render: (r) => <span className="text-emerald-700">{formatINR(r.paidAmount)}</span> },
+          { key: 'r', header: 'Remaining', className: 'text-right', render: (r) => <b>{formatINR(remainingOf(r))}</b> },
+          { key: 's', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+        ]}
+      />
+      <dl className="mt-3 grid gap-1 text-sm sm:ml-auto sm:max-w-sm">
+        <div className="flex justify-between"><dt className="text-slate-600">Total withdrawal requested</dt><dd>{formatINR(t.totalRequested)}</dd></div>
+        <div className="flex justify-between"><dt className="text-slate-600">Platform charges</dt><dd className="text-rose-600">− {formatINR(t.totalCharges)}</dd></div>
+        <div className="flex justify-between"><dt className="text-slate-600">Total payable</dt><dd>{formatINR(t.totalPayable)}</dd></div>
+        <div className="flex justify-between"><dt className="text-slate-600">Previous payments</dt><dd className="text-emerald-700">− {formatINR(t.totalPaid)}</dd></div>
+        <div className="flex justify-between border-t border-amber-200 pt-1 text-base font-semibold"><dt>Remaining payable</dt><dd className="text-amber-700">{formatINR(t.remaining)}</dd></div>
+      </dl>
+    </div>
+  );
+}
 
 export function AdminWithdrawals() {
   const qc = useQueryClient();
@@ -200,15 +250,27 @@ export function AdminWithdrawals() {
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [reference, setReference] = useState('');
+  const [paidAmount, setPaidAmount] = useState('');
+  const [proof, setProof] = useState<{ file: File; preview: string } | null>(null);
   const list = usePaged<Withdrawal>('admin-withdrawals', '/admin/withdrawals', { status: status === 'all' ? '' : status, search: useDebounced(search) });
   const detail = useQuery({
     queryKey: ['admin-withdrawal', selected],
-    queryFn: () => api.get<{ withdrawal: Withdrawal; events: { id: number; fromStatus: string | null; toStatus: string; note: string | null; createdAt: string; actor: { userCode: string } | null }[]; ledger: LedgerEntry[]; wallet: { availableBalance: number }; upiQrUrl: string | null }>(`/admin/withdrawals/${selected}`),
+    queryFn: () => api.get<WithdrawalDetail>(`/admin/withdrawals/${selected}`),
     enabled: !!selected,
   });
+  const resetForm = () => { setNote(''); setReference(''); setPaidAmount(''); setProof((p) => { if (p) URL.revokeObjectURL(p.preview); return null; }); };
   const act = useMutation({
-    mutationFn: (to: WStatus) => api.patch(`/admin/withdrawals/${selected}`, { status: to, note: note || undefined, paymentReference: reference || undefined }),
-    onSuccess: () => { setNote(''); setReference(''); qc.invalidateQueries(); },
+    mutationFn: (to: WStatus) => api.patch(`/admin/withdrawals/${selected}`, { status: to, note: note || undefined }),
+    onSuccess: () => { resetForm(); qc.invalidateQueries(); },
+  });
+  const pay = useMutation({
+    mutationFn: async () => api.post(`/admin/withdrawals/${selected}/payments`, {
+      amount: Number(paidAmount),
+      paymentReference: reference.trim(),
+      note: note.trim() || undefined,
+      proof: proof ? await imageToDataUrl(proof.file) : undefined,
+    }),
+    onSuccess: () => { resetForm(); qc.invalidateQueries(); },
   });
   const gateway = useQuery({ queryKey: ['payout-gateway'], queryFn: () => api.get<PayoutGatewayStatus>('/admin/payouts/status'), staleTime: 5 * 60_000 });
   const payout = useMutation({
@@ -220,7 +282,12 @@ export function AdminWithdrawals() {
     onSuccess: () => qc.invalidateQueries(),
   });
   const w = detail.data?.withdrawal;
-  const busy = payout.isPending || act.isPending;
+  const busy = payout.isPending || act.isPending || pay.isPending;
+  const remaining = w ? remainingOf(w) : 0;
+  const amt = Number(paidAmount);
+  const amtValid = amt > 0 && amt <= remaining && /^\d+(\.\d{1,2})?$/.test(paidAmount);
+  const canPay = !!w && PAYABLE.includes(w.status) && !w.payoutId && w.payoutStatus !== 'initiating';
+  useEffect(() => { if (w) setPaidAmount(String(remainingOf(w))); }, [w?.id, w?.paidAmount]);
 
   return (
     <>
@@ -228,7 +295,7 @@ export function AdminWithdrawals() {
         actions={<Button variant="secondary" onClick={() => api.download(`/admin/export/withdrawals${qs({ status: ['open', 'all'].includes(status) ? '' : status })}`, 'skillsearn-withdrawals.csv')}><Download className="h-4 w-4" /> Export</Button>} />
       <Card padded={false}>
         <div className="px-4 pt-2">
-          <Tabs value={status} onChange={setStatus} tabs={['open', 'requested', 'under_review', 'approved', 'processing', 'paid', 'rejected', 'failed', 'all'].map((s) => ({ value: s, label: s === 'open' ? 'All open' : humanize(s) }))} />
+          <Tabs value={status} onChange={setStatus} tabs={['open', 'requested', 'under_review', 'approved', 'processing', 'partially_paid', 'paid', 'rejected', 'failed', 'all'].map((s) => ({ value: s, label: s === 'open' ? 'All open' : humanize(s) }))} />
         </div>
         <FilterBar><Field label="Search user"><Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="User ID, name, mobile" /></Field></FilterBar>
         <Table
@@ -240,6 +307,8 @@ export function AdminWithdrawals() {
             { key: 'g', header: 'Gross', className: 'text-right', render: (r) => formatINR(r.grossAmount) },
             { key: 'c', header: 'Platform charge', className: 'text-right', render: (r) => <span className="text-rose-600">{formatINR(r.chargeAmount)}</span> },
             { key: 'n', header: 'Net payable', className: 'text-right', render: (r) => <b>{formatINR(r.netAmount)}</b> },
+            { key: 'p', header: 'Paid', className: 'text-right', render: (r) => <span className="text-emerald-700">{formatINR(r.paidAmount ?? 0)}</span> },
+            { key: 'r', header: 'Remaining', className: 'text-right', render: (r) => (['rejected', 'failed'].includes(r.status) ? '—' : <b className="text-amber-700">{formatINR(remainingOf(r))}</b>) },
             { key: 'm', header: 'Method', render: (r) => r.method.toUpperCase() },
             { key: 's', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
           ]}
@@ -247,13 +316,17 @@ export function AdminWithdrawals() {
         {list.data && <Pagination page={list.page} pageSize={list.pageSize} total={list.data.total} onPage={list.setPage} />}
       </Card>
 
-      <Modal open={!!selected} onClose={() => { setSelected(null); act.reset(); payout.reset(); syncPayout.reset(); }} title="Withdrawal request" wide>
+      <Modal open={!!selected} onClose={() => { setSelected(null); resetForm(); act.reset(); pay.reset(); payout.reset(); syncPayout.reset(); }} title="Withdrawal request" wide>
         {!w ? <Spinner /> : (
           <div className="space-y-5">
             <div className="grid gap-5 md:grid-cols-2">
               <div>
                 <h4 className="mb-1 text-sm font-semibold">Amount breakdown</h4>
                 <Breakdown gross={w.grossAmount} chargeBps={w.chargeBps} charge={w.chargeAmount} net={w.netAmount} />
+                <KV items={[
+                  ['Paid so far', <span className="text-emerald-700">{formatINR(w.paidAmount ?? 0)}</span>],
+                  ['Remaining payment', <span className="text-lg font-semibold text-amber-700">{formatINR(remaining)}</span>],
+                ]} />
               </div>
               <div>
                 <h4 className="mb-1 text-sm font-semibold">Payout to</h4>
@@ -295,6 +368,61 @@ export function AdminWithdrawals() {
                 {syncPayout.error && <div className="mt-2"><Alert>{(syncPayout.error as Error).message}</Alert></div>}
               </div>
             )}
+            {detail.data!.userSummary.totals.count > 1 && <UserPayableSummary data={detail.data!.userSummary} currentId={w.id} />}
+            {canPay && (
+              <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/50 p-4">
+                <div>
+                  <h4 className="text-sm font-semibold">Record payment</h4>
+                  <p className="text-xs text-slate-600">Enter what you actually transferred. A lower amount is saved as a partial payment and the rest stays pending.</p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Enter paid amount (₹)" hint={`Remaining ${formatINR(remaining)}`}>
+                    <Input type="number" min={0.01} max={remaining} step="0.01" value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} />
+                  </Field>
+                  <Field label="Payment reference (required)"><Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UTR / transaction ID" maxLength={100} /></Field>
+                  <Field label="Note to user (optional)"><Textarea rows={1} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} /></Field>
+                  <div>
+                    <p className="mb-1 text-sm font-medium text-slate-700">Payment screenshot <span className="font-normal text-slate-500">(optional)</span></p>
+                    <div className="flex items-center gap-3">
+                      {proof
+                        ? <img src={proof.preview} alt="Payment screenshot preview" className="h-14 w-14 rounded border border-slate-200 object-cover" />
+                        : <div className="flex h-14 w-14 items-center justify-center rounded border-2 border-dashed border-slate-200 text-slate-400"><ImagePlus className="h-5 w-5" /></div>}
+                      <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                        {proof ? 'Replace' : 'Upload screenshot'}
+                        <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
+                          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setProof((p) => { if (p) URL.revokeObjectURL(p.preview); return { file: f, preview: URL.createObjectURL(f) }; }); }} />
+                      </label>
+                      {proof && <button type="button" className="text-xs text-rose-600 hover:underline" onClick={() => setProof((p) => { if (p) URL.revokeObjectURL(p.preview); return null; })}>Remove</button>}
+                    </div>
+                  </div>
+                </div>
+                {paidAmount !== '' && !amtValid && <Alert tone="amber">Enter an amount between ₹0.01 and {formatINR(remaining)} (max 2 decimals).</Alert>}
+                {pay.error && <Alert>{(pay.error as Error).message}</Alert>}
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="success" loading={pay.isPending} disabled={!amtValid || !reference.trim() || busy}
+                    onClick={() => confirm(`Record ${formatINR(amt)} paid to ${w.user?.fullName ?? 'this user'}?${amt < remaining ? ` ${formatINR(remaining - amt)} will remain pending.` : ''}`) && pay.mutate()}>
+                    {amtValid && amt < remaining ? 'Record partial payment' : 'Mark fully paid'}
+                  </Button>
+                  {amtValid && <span className="text-xs text-slate-600">Remaining after this: <b>{formatINR(Math.round((remaining - amt) * 100) / 100)}</b></span>}
+                </div>
+              </div>
+            )}
+            {detail.data!.payments.length > 0 && (
+              <div>
+                <h4 className="mb-2 text-sm font-semibold">Payment history</h4>
+                <Table
+                  rows={detail.data!.payments}
+                  columns={[
+                    { key: 'd', header: 'Date & time', render: (p) => formatDateTime(p.createdAt) },
+                    { key: 'a', header: 'Paid amount', className: 'text-right', render: (p) => <b className="text-emerald-700">{formatINR(p.amount)}</b> },
+                    { key: 'r', header: 'Reference ID', render: (p) => <span className="font-mono text-xs">{p.reference}</span> },
+                    { key: 's', header: 'Screenshot', render: (p) => (p.proofUrl ? <a href={p.proofUrl} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline">View</a> : '—') },
+                    { key: 'by', header: 'Paid by', render: (p) => (p.admin ? `${p.admin.fullName} (${p.admin.userCode})` : 'System') },
+                    { key: 'rem', header: 'Remaining after', className: 'text-right', render: (p) => formatINR(p.remainingAfter) },
+                  ]}
+                />
+              </div>
+            )}
             {w.status === 'approved' && w.payoutStatus !== 'initiating' && (
               <div className="space-y-3 rounded-lg border border-brand-200 bg-brand-50/60 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -310,7 +438,7 @@ export function AdminWithdrawals() {
                     <Send className="h-4 w-4" /> {w.payoutStatus === 'initiation_failed' ? 'Retry payout' : `Pay ${formatINR(w.netAmount)}`}
                   </Button>
                 </div>
-                {gateway.data && !gateway.data.enabled && <Alert tone="amber">RazorpayX payouts are off: {gateway.data.reason}. You can still pay manually and use Mark paid below.</Alert>}
+                {gateway.data && !gateway.data.enabled && <Alert tone="amber">RazorpayX payouts are off: {gateway.data.reason}. You can still pay manually and record the payment above.</Alert>}
                 {payout.error && <Alert>{(payout.error as Error).message}</Alert>}
               </div>
             )}
@@ -331,17 +459,14 @@ export function AdminWithdrawals() {
             </div>
             {NEXT[w.status].length > 0 && w.payoutStatus !== 'initiating' && !(w.payoutId && w.status === 'processing') && (
               <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Payment reference (required for Mark paid)"><Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UTR / transaction ID" /></Field>
-                  <Field label="Note to user (reason for reject/failure)"><Textarea rows={1} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-                </div>
+                <Field label="Note to user (reason for reject/failure)"><Textarea rows={1} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
                 {act.error && <Alert>{(act.error as Error).message}</Alert>}
                 <div className="flex flex-wrap gap-2">
                   {NEXT[w.status].map((n) => (
-                    <Button key={n.to} variant={n.variant} loading={act.isPending && act.variables === n.to} disabled={n.to === 'paid' && !reference.trim()} onClick={() => act.mutate(n.to)}>{n.label}</Button>
+                    <Button key={n.to} variant={n.variant} loading={act.isPending && act.variables === n.to} disabled={busy} onClick={() => act.mutate(n.to)}>{n.label}</Button>
                   ))}
                 </div>
-                <p className="text-xs text-slate-500">Manual payout: mark paid only after you have transferred {formatINR(w.netAmount)} to the user. Reject/failed returns {formatINR(w.grossAmount)} to their wallet.</p>
+                <p className="text-xs text-slate-500">Reject/failed returns {formatINR(w.grossAmount)} to the member's wallet. Not possible once any part has been paid.</p>
               </div>
             )}
           </div>

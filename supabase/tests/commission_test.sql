@@ -122,11 +122,6 @@ begin
   assert (wallet_summary(pg_temp.uid('rohit'))->>'availableBalance')::numeric = 2320.00;
 
   begin
-    perform request_withdrawal(pg_temp.uid('rohit'), 500, 'upi', '{"upi":"rohit@upi"}');
-    raise exception 'should have failed';
-  exception when others then assert sqlerrm like 'OPEN_REQUEST_EXISTS%', sqlerrm; end;
-
-  begin
     perform transition_withdrawal(w.id, 'paid', null, null, 'UTR0');
     raise exception 'should have failed';
   exception when others then assert sqlerrm like 'INVALID_TRANSITION%', sqlerrm; end;
@@ -161,6 +156,85 @@ begin
     raise exception 'should have failed';
   exception when others then assert sqlerrm like 'INSUFFICIENT_BALANCE%', sqlerrm; end;
   raise notice 'PASS 4: withdrawal 1000 → charge 50, net 950; failed payout released';
+end $$;
+
+-- 4b. Partial withdrawal payments + several open requests (0009)
+do $$
+declare w1 withdrawals; w2 withdrawals; t jsonb; bal numeric;
+begin
+  -- rohit balance is 2320 here
+  w1 := request_withdrawal(pg_temp.uid('rohit'), 800, 'upi', '{"upi":"rohit@upi"}');   -- charge 40, net 760
+  w1 := record_withdrawal_payment(w1.id, 400, 'P1', null);
+  assert w1.status = 'partially_paid' and w1.paid_amount = 400.00, w1.status;
+  assert (wallet_summary(pg_temp.uid('rohit'))->>'availableBalance')::numeric = 1520.00;
+
+  -- a second request while the first is partially paid
+  w2 := request_withdrawal(pg_temp.uid('rohit'), 500, 'upi', '{"upi":"rohit@upi"}');   -- charge 25, net 475
+  t := withdrawal_totals(pg_temp.uid('rohit'), true);
+  assert (t->>'count')::int = 2 and (t->>'totalRequested')::numeric = 1300.00, t::text;
+  assert (t->>'totalPaid')::numeric = 400.00 and (t->>'remaining')::numeric = 835.00, t::text;
+
+  begin
+    perform transition_withdrawal(w1.id, 'rejected', null, 'no');
+    raise exception 'should have failed';
+  exception when others then assert sqlerrm like 'INVALID_TRANSITION%', sqlerrm; end;
+  begin
+    perform record_withdrawal_payment(w1.id, 400, 'P9', null);
+    raise exception 'should have failed';
+  exception when others then assert sqlerrm like 'AMOUNT_EXCEEDS_REMAINING%', sqlerrm; end;
+  begin
+    perform record_withdrawal_payment(w1.id, 10, ' p1 ', null);
+    raise exception 'should have failed';
+  exception when others then assert sqlerrm like 'DUPLICATE_REFERENCE%', sqlerrm; end;
+
+  w1 := record_withdrawal_payment(w1.id, 360, 'P2', null);
+  assert w1.status = 'paid' and w1.paid_amount = 760.00 and w1.paid_at is not null;
+  assert (select sum(amount) from wallet_ledger where withdrawal_id = w1.id) = -800.00;
+  assert exists (select 1 from wallet_ledger where withdrawal_id = w1.id and type = 'platform_charge' and amount = -40.00);
+  assert (select count(*) from withdrawal_payments where withdrawal_id = w1.id) = 2;
+  bal := (wallet_summary(pg_temp.uid('rohit'))->>'availableBalance')::numeric;
+  assert bal = 1020.00, bal::text;
+  assert (wallet_summary(pg_temp.uid('rohit'))->>'onHold')::numeric = 500.00;
+  assert (wallet_summary(pg_temp.uid('rohit'))->>'totalWithdrawn')::numeric = 1710.00;  -- 950 + 760
+  begin
+    perform record_withdrawal_payment(w1.id, 1, 'P3', null);
+    raise exception 'should have failed';
+  exception when others then assert sqlerrm like 'INVALID_TRANSITION%', sqlerrm; end;
+
+  -- full payment in one go via record payment
+  w2 := record_withdrawal_payment(w2.id, 475, 'P4', null);
+  assert w2.status = 'paid';
+  assert (select sum(amount) from wallet_ledger where withdrawal_id = w2.id) = -500.00;
+  assert (withdrawal_totals(pg_temp.uid('rohit'), true)->>'remaining')::numeric = 0;
+  raise notice 'PASS 4b: partial payments 400 + 360, second request, totals, no reject after part payment';
+end $$;
+
+-- 4c. Upgrade commission: Sita (Gold, under Rohit) upgrades to Platinum, then Diamond.
+--     Base = price difference only (₹2,000 each); each upgrade is its own transaction.
+do $$
+declare p uuid; p2 uuid; v_before numeric;
+begin
+  assert coalesce((get_setting('upgrade')->>'commissionable')::boolean, false), 'upgrade.commissionable must default to true';
+  v_before := (wallet_summary(pg_temp.uid('rohit'))->>'availableBalance')::numeric;
+  insert into purchases(user_id, package_id, from_package_id, type, amount, commission_base, commission_status)
+  values (pg_temp.uid('sita'), (select id from packages where slug = 'platinum'), (select id from packages where slug = 'gold'),
+          'upgrade', 2000, 2000, 'pending') returning id into p;
+  perform activate_purchase(p, 'manual', null, null);
+  perform pg_temp.expect(p, 0, 'rohit', 800.00, 'credited');
+  perform pg_temp.expect(p, 1, 'amit',  120.00, 'credited');
+  assert (wallet_summary(pg_temp.uid('rohit'))->>'availableBalance')::numeric = v_before + 800.00;
+  -- no double credit
+  assert process_commissions(p) = 0;
+  assert (activate_purchase(p, 'manual'))->>'status' = 'already_paid';
+
+  insert into purchases(user_id, package_id, from_package_id, type, amount, commission_base, commission_status)
+  values (pg_temp.uid('sita'), (select id from packages where slug = 'diamond'), (select id from packages where slug = 'platinum'),
+          'upgrade', 2000, 2000, 'pending') returning id into p2;
+  perform activate_purchase(p2, 'manual', null, null);
+  perform pg_temp.expect(p2, 0, 'rohit', 800.00, 'credited');
+  assert (wallet_summary(pg_temp.uid('rohit'))->>'availableBalance')::numeric = v_before + 1600.00;
+  assert (select active_package_id from profiles where id = pg_temp.uid('sita')) = (select id from packages where slug = 'diamond');
+  raise notice 'PASS 4c: upgrade Gold→Platinum→Diamond pays upline on the difference, once each';
 end $$;
 
 -- 5. Ledger immutability, self-referral, team view
@@ -206,8 +280,9 @@ end $$;
 -- 7. Read models execute
 do $$
 begin
-  assert (admin_dashboard()->>'totalSalesCount')::int = 4;
-  assert (admin_dashboard()->>'platformCharges')::numeric = 50.00;
+  assert (admin_dashboard()->>'totalSalesCount')::int = 6;   -- 4 + 2 upgrades (4c)
+  assert (admin_dashboard()->>'platformCharges')::numeric = 115.00;  -- 50 + 40 + 25 (4b)
+  assert (admin_dashboard()->>'upgradeCommissions')::numeric > 0;
   assert (select count(*) from admin_report('day', current_date - 6, current_date)) = 7;
   assert (select count(*) from admin_report('month', current_date - 60, current_date)) >= 2;
   perform broadcast_announcement('Hello', 'World', null);

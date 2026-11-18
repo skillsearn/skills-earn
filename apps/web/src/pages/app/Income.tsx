@@ -38,7 +38,7 @@ export const commissionColumns = (showBeneficiary = false): Column<Commission>[]
   ...(showBeneficiary
     ? [{ key: 'ben', header: 'Beneficiary', render: (c: Commission) => <div><p className="font-medium">{c.beneficiary?.fullName}</p><p className="text-xs text-slate-500">{c.beneficiary?.userCode}</p></div> }]
     : []),
-  { key: 'source', header: 'From purchase by', render: (c) => <div><p className="font-medium">{c.source?.fullName}</p><p className="text-xs text-slate-500">{c.source?.userCode} · {c.purchase?.package?.name} {c.purchase?.type === 'upgrade' ? '(upgrade)' : ''}</p></div> },
+  { key: 'source', header: 'From purchase by', render: (c) => <div><p className="font-medium">{c.source?.fullName}</p><p className="text-xs text-slate-500">{c.source?.userCode} · {c.purchase?.type === 'upgrade' ? `Upgrade ${c.purchase.fromPackage?.name ?? ''} → ${c.purchase.package?.name ?? ''}` : c.purchase?.package?.name}</p></div> },
   { key: 'level', header: 'Type', render: (c) => <Badge tone={c.level === 0 ? 'brand' : 'sky'}>{levelLabel(c.level)}</Badge> },
   { key: 'calc', header: 'Calculation', render: (c) => <span className="font-mono text-xs text-slate-600">{c.calculation}</span> },
   { key: 'amount', header: 'Amount', className: 'text-right', render: (c) => <span className={c.status === 'skipped' ? 'text-slate-400 line-through' : 'font-semibold text-emerald-700'}>{formatINR(c.amount)}</span> },

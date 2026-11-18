@@ -91,14 +91,16 @@ export class WalletService {
     return toCsv(data ?? [], LEDGER_COLUMNS);
   }
 
-  async commissions(q: { level?: string; status?: string; page?: string; pageSize?: string; purchaseId?: string }, beneficiaryIds?: string[] | null) {
+  async commissions(q: { level?: string; status?: string; page?: string; pageSize?: string; purchaseId?: string; purchaseType?: string }, beneficiaryIds?: string[] | null) {
     const { from, to, page, pageSize } = pageRange(q.page, q.pageSize);
+    const byType = q.purchaseType === 'new' || q.purchaseType === 'upgrade';
     let query = this.supabase.db
       .from('commissions')
       .select(
         '*, source:profiles!commissions_source_user_id_fkey(user_code, full_name), ' +
           'beneficiary:profiles!commissions_beneficiary_id_fkey(user_code, full_name), ' +
-          'purchase:purchases!commissions_purchase_id_fkey(type, amount, package:packages!purchases_package_id_fkey(name))',
+          `purchase:purchases!commissions_purchase_id_fkey${byType ? '!inner' : ''}(type, amount, commission_base, ` +
+          'package:packages!purchases_package_id_fkey(name), from_package:packages!purchases_from_package_id_fkey(name))',
         { count: 'exact' },
       )
       .order('created_at', { ascending: false })
@@ -110,6 +112,7 @@ export class WalletService {
     else if (q.level !== undefined && q.level !== '') query = query.eq('level', Number(q.level));
     if (q.status) query = query.eq('status', q.status);
     if (q.purchaseId) query = query.eq('purchase_id', q.purchaseId);
+    if (byType) query = query.eq('purchase.type', q.purchaseType);
     const { data, count, error } = await query;
     if (error) throw toHttpError(error);
     return { items: toCamel(data), total: count ?? 0, page, pageSize };

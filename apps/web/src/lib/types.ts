@@ -145,7 +145,7 @@ export interface Commission {
   createdAt: string;
   source: { userCode: string; fullName: string } | null;
   beneficiary: { userCode: string; fullName: string } | null;
-  purchase: { type: string; amount: string; package: { name: string } | null } | null;
+  purchase: { type: string; amount: string; commissionBase?: string; package: { name: string } | null; fromPackage?: { name: string } | null } | null;
 }
 
 export interface LedgerEntry {
@@ -168,7 +168,8 @@ export interface Withdrawal {
   netAmount: string;
   method: 'upi' | 'bank';
   payoutDetails: PayoutDetails;
-  status: 'requested' | 'under_review' | 'approved' | 'processing' | 'paid' | 'rejected' | 'failed';
+  status: 'requested' | 'under_review' | 'approved' | 'processing' | 'partially_paid' | 'paid' | 'rejected' | 'failed';
+  paidAmount: string;
   adminNote: string | null;
   paymentReference: string | null;
   requestedAt: string;
@@ -180,6 +181,26 @@ export interface Withdrawal {
   payoutUtr?: string | null;
   payoutError?: string | null;
   user?: { id?: string; userCode: string; fullName: string; mobile: string; email?: string; status?: string };
+}
+
+export interface WithdrawalTotals {
+  count: number;
+  totalRequested: number;
+  totalCharges: number;
+  totalPayable: number;
+  totalPaid: number;
+  remaining: number;
+}
+
+export interface WithdrawalPayment {
+  id: string;
+  amount: string;
+  reference: string;
+  note: string | null;
+  remainingAfter: string;
+  proofUrl: string | null;
+  createdAt: string;
+  admin: { userCode: string; fullName: string } | null;
 }
 
 export interface PayoutGatewayStatus {

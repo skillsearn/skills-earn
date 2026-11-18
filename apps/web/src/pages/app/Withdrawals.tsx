@@ -7,7 +7,7 @@ import { useAuth } from '../../lib/auth';
 import { imageToDataUrl } from '../../lib/image';
 import { useDebounced, usePaged } from '../../lib/hooks';
 import { formatDateTime, formatINR, pct, scheduleText } from '../../lib/format';
-import type { PayoutDetails, Withdrawal } from '../../lib/types';
+import type { PayoutDetails, Withdrawal, WithdrawalTotals } from '../../lib/types';
 
 interface Quote {
   gross: number;
@@ -64,7 +64,8 @@ export default function Withdrawals() {
     queryKey: ['quote', debounced],
     queryFn: () => api.get<Quote>(`/me/withdrawals/quote?amount=${Number(debounced) || 0}`),
   });
-  const history = usePaged<Withdrawal>('withdrawals', '/me/withdrawals', {});
+  const history = usePaged<Withdrawal, { summary: WithdrawalTotals }>('withdrawals', '/me/withdrawals', {});
+  const totals = history.data?.summary;
 
   const submit = useMutation({
     mutationFn: () => api.post('/me/withdrawals', { amount: Number(amount), method, details, saveDetails: save }),
@@ -173,6 +174,18 @@ export default function Withdrawals() {
         </div>
       </div>
 
+      {totals && totals.count > 0 && (
+        <Card title="Withdrawal summary" className="mt-6">
+          <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+            <div><dt className="text-slate-500">Total requested</dt><dd className="text-lg font-semibold">{formatINR(totals.totalRequested)}</dd></div>
+            <div><dt className="text-slate-500">Platform charges</dt><dd className="text-lg font-semibold text-rose-600">− {formatINR(totals.totalCharges)}</dd></div>
+            <div><dt className="text-slate-500">Total paid to you</dt><dd className="text-lg font-semibold text-emerald-700">{formatINR(totals.totalPaid)}</dd></div>
+            <div><dt className="text-slate-500">Remaining to be paid</dt><dd className="text-lg font-semibold text-amber-600">{formatINR(totals.remaining)}</dd></div>
+          </dl>
+          <p className="mt-3 text-xs text-slate-500">Rejected or failed requests are not counted. Amounts paid and remaining are after the platform charge.</p>
+        </Card>
+      )}
+
       <Card title="Withdrawal history" padded={false} className="mt-6">
         <Table
           rows={history.data?.items}
@@ -182,6 +195,8 @@ export default function Withdrawals() {
             { key: 'gross', header: 'Gross', className: 'text-right', render: (w) => formatINR(w.grossAmount) },
             { key: 'charge', header: 'Charge', className: 'text-right', render: (w) => <span className="text-rose-600">{formatINR(w.chargeAmount)}</span> },
             { key: 'net', header: 'Net payable', className: 'text-right', render: (w) => <b>{formatINR(w.netAmount)}</b> },
+            { key: 'paid', header: 'Paid', className: 'text-right', render: (w) => <span className="text-emerald-700">{formatINR(w.paidAmount ?? 0)}</span> },
+            { key: 'rem', header: 'Remaining', className: 'text-right', render: (w) => (['rejected', 'failed'].includes(w.status) ? '—' : formatINR(Number(w.netAmount) - Number(w.paidAmount ?? 0))) },
             { key: 'method', header: 'Method', render: (w) => (w.method === 'upi' ? `UPI · ${w.payoutDetails.upiId}` : `Bank · ****${w.payoutDetails.accountNumber?.slice(-4)}`) },
             { key: 'status', header: 'Status', render: (w) => <StatusBadge status={w.status} /> },
             { key: 'ref', header: 'Reference / note', render: (w) => <span className="text-xs text-slate-500">{w.paymentReference ?? w.adminNote ?? '—'}</span> },
@@ -205,7 +220,7 @@ export default function Withdrawals() {
         <p className="mt-3 text-sm text-slate-600">
           Payout to: <b>{method === 'upi' ? details.upiId : `${details.accountName} · ${details.accountNumber} · ${details.ifsc}`}</b>
         </p>
-        <p className="mt-2 text-xs text-slate-500">The gross amount is held from your wallet until the request is paid, rejected or fails.</p>
+        <p className="mt-2 text-xs text-slate-500">The gross amount is held from your wallet until the request is paid, rejected or fails. Admin may pay it in parts; you will be notified of each payment.</p>
         {submit.error && <div className="mt-3"><Alert>{(submit.error as Error).message}</Alert></div>}
       </Modal>
     </>

@@ -26,6 +26,7 @@ interface AdminDashboard {
   directCommissions: number;
   generationCommissions: number;
   turnoverCommissions: number;
+  upgradeCommissions: number;
   pendingCommissions: number;
   skippedCommissions: number;
   pendingWithdrawalsCount: number;
@@ -96,6 +97,7 @@ export function AdminDashboard() {
         <Stat label="Direct commissions" value={formatINR(d.directCommissions)} icon={<Layers className={ic} />} tone="sky" />
         <Stat label="Generation commissions (G1–G3)" value={formatINR(d.generationCommissions)} sub={`Pending ${formatINR(d.pendingCommissions)} · Skipped ${formatINR(d.skippedCommissions)}`} icon={<Layers className={ic} />} tone="sky" />
         <Stat label="Turnover commissions (G4+)" value={formatINR(d.turnoverCommissions)} icon={<Layers className={ic} />} tone="green" />
+        <Stat label="Upgrade commissions" value={formatINR(d.upgradeCommissions ?? 0)} sub="Paid to uplines on package upgrades" icon={<Layers className={ic} />} tone="sky" />
         <Stat label="Pending withdrawals" value={d.pendingWithdrawalsCount} sub={formatINR(d.pendingWithdrawalsAmount)} icon={<Banknote className={ic} />} tone="amber" />
         <Stat label="Successful payouts" value={formatINR(d.successfulPayouts)} sub={`Platform charges ${formatINR(d.platformCharges)}`} icon={<Percent className={ic} />} tone="green" />
       </div>
