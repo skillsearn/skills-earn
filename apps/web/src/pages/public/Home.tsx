@@ -1,13 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
 import {
   ArrowRight, BookOpen, Briefcase, CheckCircle2, Clapperboard, Code2, CreditCard, Gem, GraduationCap, Languages, Lock,
   Megaphone, PlayCircle, ShieldCheck, Smartphone, Sparkles, TrendingUp,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { api } from '../../lib/api';
 import { formatINR, packageColor, pct } from '../../lib/format';
+import { useCachedGet } from '../../lib/hooks';
 import type { Package } from '../../lib/types';
-import { Spinner } from '../../components/ui';
+import { imageUrl } from '../../lib/video';
+import { SafeImg, Spinner } from '../../components/ui';
 
 export function PackageCards({ packages, cta = true, showIncome = true }: { packages: Package[]; cta?: boolean; showIncome?: boolean }) {
   return (
@@ -80,16 +80,16 @@ function courseLook(title: string, i: number) {
 
 const lessonCount = (c: CatalogCourse) => c.lessons?.[0]?.count ?? 0;
 
-function CourseThumb({ c, i, className = '' }: { c: CatalogCourse; i: number; className?: string }) {
+function CourseThumb({ c, i, className = '', eager }: { c: CatalogCourse; i: number; className?: string; eager?: boolean }) {
   const { Icon, tone } = courseLook(c.title, i);
-  if (c.thumbnailUrl) return <img src={c.thumbnailUrl} alt="" className={`aspect-video w-full object-cover ${className}`} />;
-  return (
+  const placeholder = (
     <div className={`relative flex aspect-video w-full items-center justify-center overflow-hidden bg-linear-to-br ${tone} ${className}`}>
       <div className="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-white/20" />
       <div className="absolute -bottom-8 -left-4 h-20 w-20 rounded-full bg-black/10" />
       <Icon className="relative h-12 w-12 text-white drop-shadow" strokeWidth={1.75} />
     </div>
   );
+  return <SafeImg src={imageUrl(c.thumbnailUrl)} eager={eager} fallback={placeholder} className={`aspect-video w-full bg-slate-100 object-cover ${className}`} />;
 }
 
 function SectionTitle({ eyebrow, title, sub }: { eyebrow: string; title: string; sub?: string }) {
@@ -103,8 +103,8 @@ function SectionTitle({ eyebrow, title, sub }: { eyebrow: string; title: string;
 }
 
 export default function Home() {
-  const packages = useQuery({ queryKey: ['packages'], queryFn: () => api.get<Package[]>('/packages') });
-  const courses = useQuery({ queryKey: ['catalog'], queryFn: () => api.get<CatalogCourse[]>('/courses/catalog') });
+  const packages = useCachedGet<Package[]>('packages', '/packages');
+  const courses = useCachedGet<CatalogCourse[]>('catalog', '/courses/catalog');
   const list = courses.data ?? [];
   const plans = (packages.data ?? []).slice().sort((a, b) => a.level - b.level);
   const planName = (lvl: number) => plans.find((p) => p.level === lvl)?.name ?? `Level ${lvl}`;
@@ -159,7 +159,7 @@ export default function Home() {
               {list[0] ? (
                 <>
                   <div className="relative">
-                    <CourseThumb c={list[0]} i={0} />
+                    <CourseThumb c={list[0]} i={0} eager />
                     <span className="absolute inset-0 flex items-center justify-center">
                       <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/90 shadow-lg"><PlayCircle className="h-8 w-8 text-ink" /></span>
                     </span>
@@ -183,7 +183,15 @@ export default function Home() {
                   </div>
                 </>
               ) : (
-                <div className="flex aspect-[4/5] items-center justify-center"><Spinner /></div>
+                <div className="animate-pulse" aria-label="Loading courses">
+                  <div className="aspect-video w-full bg-slate-200" />
+                  <div className="space-y-3 p-5">
+                    <div className="h-3 w-24 rounded bg-slate-200" />
+                    <div className="h-4 w-3/4 rounded bg-slate-200" />
+                    <div className="h-2 rounded-full bg-slate-100" />
+                    {[0, 1, 2].map((k) => <div key={k} className="h-12 rounded-xl bg-slate-100" />)}
+                  </div>
+                </div>
               )}
             </div>
           </div>

@@ -274,15 +274,19 @@ export class AuthService {
       await this.supabase.db
         .from('profiles')
         .select(
-          'id, user_code, full_name, email, mobile, referral_code, role, status, package_activated_at, payout_details, created_at, ' +
+          'id, user_code, full_name, email, mobile, referral_code, role, status, package_activated_at, payout_details, avatar_path, created_at, ' +
             'active_package:packages!profiles_active_package_id_fkey(id, name, slug, level, price, max_generations, direct_rate_bps), ' +
             'sponsor:sponsor_id(user_code, full_name)',
         )
         .eq('id', userId)
         .single(),
-    ) as unknown as Record<string, unknown> & { referral_code: string; payout_details: Record<string, string> | null };
-    const upiQrUrl = await this.uploads.signedUrl(p.payout_details?.upiQrPath);
-    return { ...toCamel<Record<string, unknown>>(p), upiQrUrl, referralLink: this.referralLink(p.referral_code) };
+    ) as unknown as Record<string, unknown> & { referral_code: string; payout_details: Record<string, string> | null; avatar_path: string | null };
+    const [upiQrUrl, avatarUrl] = await Promise.all([
+      this.uploads.signedUrl(p.payout_details?.upiQrPath),
+      this.uploads.signedUrl(p.avatar_path, 24 * 3600),
+    ]);
+    const { avatar_path: _a, ...rest } = p;
+    return { ...toCamel<Record<string, unknown>>(rest), upiQrUrl, avatarUrl, referralLink: this.referralLink(p.referral_code) };
   }
 
   async changePassword(user: AuthUser, dto: ChangePasswordDto, ip: string | null) {
@@ -321,6 +325,16 @@ export class AuthService {
     const { data } = await this.supabase.db.from('profiles').select('payout_details').eq('id', user.id).single();
     const current = (data?.payout_details as Record<string, string> | null) ?? {};
     unwrap(await this.supabase.db.from('profiles').update({ payout_details: { ...current, upiQrPath: path } }).eq('id', user.id));
+    this.cache.invalidateUser(user.id);
+    return this.me(user.id);
+  }
+
+  /** Profile photo (shown on the leaderboard). The old file is removed after the new one is saved. */
+  async uploadAvatar(user: AuthUser, image: string) {
+    const path = await this.uploads.uploadImage(`avatars/${user.id}`, image);
+    const { data } = await this.supabase.db.from('profiles').select('avatar_path').eq('id', user.id).single();
+    unwrap(await this.supabase.db.from('profiles').update({ avatar_path: path }).eq('id', user.id));
+    await this.uploads.remove(data?.avatar_path as string | null);
     this.cache.invalidateUser(user.id);
     return this.me(user.id);
   }
@@ -386,6 +400,13 @@ export class AuthController {
   @Post('me/payout-qr')
   uploadPayoutQr(@CurrentUser() user: AuthUser, @Body() dto: PayoutQrDto) {
     return this.auth.uploadPayoutQr(user, dto.image);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('me/avatar')
+  uploadAvatar(@CurrentUser() user: AuthUser, @Body() dto: PayoutQrDto) {
+    return this.auth.uploadAvatar(user, dto.image);
   }
 
   @Patch('me/profile')

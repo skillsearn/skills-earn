@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Eye, EyeOff, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ExternalLink, Eye, EyeOff, FileText, GripVertical, ImageOff, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { FormEvent, ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Alert, Badge, Button, Card, Field, FilterBar, Input, Modal, PageHeader, Select, Spinner, Table, Textarea, Toggle } from '../../components/ui';
+import { Alert, Badge, Button, Card, Field, FilterBar, Input, Modal, PageHeader, SafeImg, Select, Spinner, Table, Textarea, Toggle } from '../../components/ui';
 import { api } from '../../lib/api';
 import { formatDateTime, formatINR, pct } from '../../lib/format';
 import type { Lesson, Package } from '../../lib/types';
+import { checkVideoUrl, imageUrl, youtubeId, youtubeThumb, youtubeWatchUrl } from '../../lib/video';
 
 // ───────────────────────── Packages & commission rules ─────────────────────────
 const emptyPkg = { name: '', slug: '', level: 1, price: 0, directRatePct: 40, maxGenerations: 1, description: '', features: '', isActive: true };
@@ -193,8 +194,10 @@ function CourseForm({ initial, onDone }: { initial: CourseFormValue; onDone: () 
   });
   const isNew = !c.id;
   const live = c.status === 'published';
+  const thumb = imageUrl(c.thumbnailUrl);
+  const thumbErr = c.thumbnailUrl.trim() && !thumb ? 'Enter a full link starting with https://' : undefined;
   return (
-    <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate(isNew ? 'draft' : undefined); }}>
+    <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!thumbErr) save.mutate(isNew ? 'draft' : undefined); }}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Title"><Input value={c.title} onChange={(e) => setC({ ...c, title: e.target.value, slug: c.id ? c.slug : e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') })} required /></Field>
         <Field label="Slug"><Input value={c.slug} onChange={(e) => setC({ ...c, slug: e.target.value })} required /></Field>
@@ -207,20 +210,26 @@ function CourseForm({ initial, onDone }: { initial: CourseFormValue; onDone: () 
         </Field>
         <Field label="Sort order"><Input type="number" value={c.sort} onChange={(e) => setC({ ...c, sort: Number(e.target.value) })} /></Field>
       </div>
-      <Field label="Thumbnail URL"><Input value={c.thumbnailUrl} onChange={(e) => setC({ ...c, thumbnailUrl: e.target.value })} placeholder="https://…" /></Field>
+      <Field label="Thumbnail URL" error={thumbErr} hint="Image link (.jpg / .png) or a YouTube video link: its thumbnail is used automatically">
+        <Input value={c.thumbnailUrl} onChange={(e) => setC({ ...c, thumbnailUrl: e.target.value })} placeholder="https://…" inputMode="url" />
+      </Field>
+      {thumb && (
+        <SafeImg key={thumb} src={thumb} className="aspect-video w-full max-w-xs rounded-lg border border-slate-200 bg-slate-100 object-cover"
+          fallback={<p className="flex items-center gap-1.5 text-xs text-rose-600"><ImageOff className="h-4 w-4" /> This image could not be loaded. Check the link.</p>} />
+      )}
       <Field label="Description"><Textarea rows={3} value={c.description} onChange={(e) => setC({ ...c, description: e.target.value })} /></Field>
       {save.error && <Alert>{(save.error as Error).message}</Alert>}
       <div className="flex flex-wrap gap-2">
         {isNew ? (
           <>
             <Button type="submit" variant="secondary" loading={save.isPending && save.variables === 'draft'}>Save as draft</Button>
-            <Button type="button" loading={save.isPending && save.variables === 'published'} onClick={() => save.mutate('published')}>Save & publish</Button>
+            <Button type="button" loading={save.isPending && save.variables === 'published'} onClick={() => !thumbErr && save.mutate('published')}>Save & publish</Button>
           </>
         ) : (
           <Button type="submit" loading={save.isPending}>{live ? 'Save changes (live)' : 'Save changes'}</Button>
         )}
       </div>
-      {isNew && <p className="text-xs text-slate-500">Drafts are never shown to members. Add lessons, then publish when the course is ready.</p>}
+      {isNew && <p className="text-xs text-slate-500">Drafts are never shown to members. Add videos, then publish when the course is ready. You can add or edit videos at any time.</p>}
     </form>
   );
 }
@@ -306,6 +315,7 @@ export function AdminCourses() {
 }
 
 const emptyLesson = { title: '', videoUrl: '', content: '', durationMinutes: 10, sort: 0, isPreview: false };
+type LessonForm = typeof emptyLesson & { id?: string };
 
 export function AdminCourseEdit() {
   const { id } = useParams();
@@ -313,20 +323,43 @@ export function AdminCourseEdit() {
   const navigate = useNavigate();
   const actions = useCourseActions(() => navigate('/admin/courses'));
   const course = useQuery({ queryKey: ['admin-course', id], queryFn: () => api.get<AdminCourse & { lessons: Lesson[] }>(`/admin/courses/${id}`) });
-  const [lesson, setLesson] = useState<(typeof emptyLesson & { id?: string }) | null>(null);
+  const [lesson, setLesson] = useState<LessonForm | null>(null);
+  const [another, setAnother] = useState(false);
+  const refreshCourse = () => qc.invalidateQueries({ queryKey: ['admin-course', id] });
   const saveLesson = useMutation({
-    mutationFn: (l: typeof emptyLesson & { id?: string }) => {
-      const body = { title: l.title, videoUrl: l.videoUrl || undefined, content: l.content || undefined, durationMinutes: Number(l.durationMinutes) || undefined, sort: Number(l.sort), isPreview: l.isPreview };
+    mutationFn: (l: LessonForm) => {
+      const body = { title: l.title.trim(), videoUrl: l.videoUrl.trim() || null, content: l.content || undefined, durationMinutes: Number(l.durationMinutes) || undefined, sort: Number(l.sort), isPreview: l.isPreview };
       return l.id ? api.patch(`/admin/lessons/${l.id}`, body) : api.post(`/admin/courses/${id}/lessons`, body);
     },
-    onSuccess: () => { setLesson(null); qc.invalidateQueries({ queryKey: ['admin-course', id] }); },
+    onSuccess: (_r, l) => {
+      setLesson(another && !l.id ? { ...emptyLesson, sort: Number(l.sort) + 1 } : null);
+      refreshCourse();
+    },
   });
-  const removeLesson = useMutation({ mutationFn: (lid: string) => api.del(`/admin/lessons/${lid}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-course', id] }) });
+  const removeLesson = useMutation({ mutationFn: (lid: string) => api.del(`/admin/lessons/${lid}`), onSuccess: refreshCourse });
+  // Drag & drop / arrow reordering. The new order is shown at once and saved in the background.
+  const [order, setOrder] = useState<Lesson[] | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const reorder = useMutation({
+    mutationFn: (ids: string[]) => api.put(`/admin/courses/${id}/lessons/order`, { ids }),
+    onSettled: async () => { await refreshCourse(); setOrder(null); },
+  });
+  const move = (list: Lesson[], from: number, to: number) => {
+    if (to < 0 || to >= list.length || from === to) return;
+    const next = [...list];
+    next.splice(to, 0, next.splice(from, 1)[0]);
+    setOrder(next);
+    reorder.mutate(next.map((l) => l.id));
+  };
 
   if (course.isLoading) return <Spinner />;
   if (course.error || !course.data) return <Alert>{(course.error as Error)?.message ?? 'Course not found'}</Alert>;
   const c = course.data;
   const archived = c.status === 'archived';
+  const lessons = order ?? c.lessons;
+  const check = lesson ? checkVideoUrl(lesson.videoUrl) : null;
+  const previewId = check?.ok ? youtubeId(lesson!.videoUrl) : null;
+  const canSave = !!lesson?.title.trim() && !(check && !check.ok);
   return (
     <>
       <Link to="/admin/courses" className="mb-4 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4" /> Courses</Link>
@@ -352,32 +385,69 @@ export function AdminCourseEdit() {
             <CourseForm key={`${c.id}-${c.updatedAt}`} initial={{ id: c.id, status: c.status, title: c.title, slug: c.slug, description: c.description ?? '', thumbnailUrl: c.thumbnailUrl ?? '', category: c.category ?? '', duration: c.duration ?? '', minPackageLevel: c.minPackageLevel, sort: c.sort }} onDone={() => undefined} />
           )}
         </Card>
-        <Card title="Lessons" padded={false} actions={<Button size="sm" onClick={() => setLesson({ ...emptyLesson, sort: c.lessons.length + 1 })}><Plus className="h-4 w-4" /> Add lesson</Button>}>
-          <Table rows={c.lessons} columns={[
-            { key: 's', header: '#', render: (l) => l.sort },
-            { key: 't', header: 'Title', render: (l) => <div><p className="font-medium">{l.title}</p><p className="text-xs text-slate-500">{l.videoUrl ? 'Video' : 'Text'}{l.isPreview ? ' · preview' : ''}</p></div> },
-            { key: 'd', header: 'Min', render: (l) => l.durationMinutes ?? '—' },
-            {
-              key: 'a', header: '', render: (l) => (
-                <div className="flex gap-1">
-                  <Button size="sm" variant="ghost" onClick={() => setLesson({ id: l.id, title: l.title, videoUrl: l.videoUrl ?? '', content: l.content ?? '', durationMinutes: l.durationMinutes ?? 0, sort: l.sort, isPreview: l.isPreview })}><Pencil className="h-4 w-4" /></Button>
-                  <Button size="sm" variant="ghost" onClick={() => confirm(`Delete "${l.title}"?`) && removeLesson.mutate(l.id)}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
-                </div>
-              ),
-            },
-          ]} />
+        <Card title={`Videos (${lessons.length})`} padded={false}
+          actions={<Button size="sm" onClick={() => setLesson({ ...emptyLesson, sort: (lessons.at(-1)?.sort ?? 0) + 1 })}><Plus className="h-4 w-4" /> Add video</Button>}>
+          {lessons.length === 0 ? (
+            <p className="p-6 text-center text-sm text-slate-500">No videos yet. Click <b>Add video</b> to add the first one.</p>
+          ) : (
+            <ol className="divide-y divide-slate-100">
+              {lessons.map((l, idx) => {
+                const yt = youtubeId(l.videoUrl);
+                return (
+                  <li key={l.id} draggable
+                    onDragStart={(e) => { setDragId(l.id); e.dataTransfer.effectAllowed = 'move'; }}
+                    onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                    onDrop={(e) => { e.preventDefault(); if (dragId) move(lessons, lessons.findIndex((x) => x.id === dragId), idx); setDragId(null); }}
+                    onDragEnd={() => setDragId(null)}
+                    className={`flex items-center gap-2 px-3 py-2.5 sm:gap-3 ${dragId === l.id ? 'opacity-40' : ''}`}>
+                    <GripVertical className="hidden h-4 w-4 shrink-0 cursor-grab text-slate-400 sm:block" aria-hidden />
+                    <span className="w-5 shrink-0 text-center text-xs font-semibold text-slate-500">{idx + 1}</span>
+                    {yt ? <SafeImg src={youtubeThumb(yt, 'mq')} className="h-10 w-16 shrink-0 rounded object-cover" />
+                      : <span className="flex h-10 w-16 shrink-0 items-center justify-center rounded bg-slate-100 text-slate-400"><FileText className="h-4 w-4" /></span>}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{l.title}</p>
+                      <p className="text-xs text-slate-500">{yt ? 'YouTube' : l.videoUrl ? 'Video' : 'Text'}{l.durationMinutes ? ` · ${l.durationMinutes} min` : ''}{l.isPreview ? ' · free preview' : ''}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center">
+                      <Button size="sm" variant="ghost" disabled={idx === 0 || reorder.isPending} onClick={() => move(lessons, idx, idx - 1)} aria-label="Move up"><ArrowUp className="h-4 w-4" /></Button>
+                      <Button size="sm" variant="ghost" disabled={idx === lessons.length - 1 || reorder.isPending} onClick={() => move(lessons, idx, idx + 1)} aria-label="Move down"><ArrowDown className="h-4 w-4" /></Button>
+                      <Button size="sm" variant="ghost" aria-label="Edit" onClick={() => setLesson({ id: l.id, title: l.title, videoUrl: l.videoUrl ?? '', content: l.content ?? '', durationMinutes: l.durationMinutes ?? 0, sort: l.sort, isPreview: l.isPreview })}><Pencil className="h-4 w-4" /></Button>
+                      <Button size="sm" variant="ghost" aria-label="Delete" onClick={() => confirm(`Delete "${l.title}"?`) && removeLesson.mutate(l.id)}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {reorder.error && <div className="p-3"><Alert>{(reorder.error as Error).message}</Alert></div>}
+          {lessons.length > 1 && <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">Drag a row or use the arrows to change the order members see.</p>}
         </Card>
       </div>
-      <Modal open={!!lesson} onClose={() => setLesson(null)} title={lesson?.id ? 'Edit lesson' : 'Add lesson'}
-        footer={<><Button variant="secondary" onClick={() => setLesson(null)}>Cancel</Button><Button loading={saveLesson.isPending} onClick={() => lesson && saveLesson.mutate(lesson)}>Save</Button></>}>
+      <Modal open={!!lesson} onClose={() => setLesson(null)} title={lesson?.id ? 'Edit video' : 'Add video'}
+        footer={<>
+          <Button variant="secondary" onClick={() => setLesson(null)}>Cancel</Button>
+          {!lesson?.id && <Button variant="secondary" disabled={!canSave} loading={saveLesson.isPending && another} onClick={() => { setAnother(true); lesson && saveLesson.mutate(lesson); }}>Save & add more</Button>}
+          <Button disabled={!canSave} loading={saveLesson.isPending && !another} onClick={() => { setAnother(false); lesson && saveLesson.mutate(lesson); }}>Save</Button>
+        </>}>
         {lesson && (
           <div className="space-y-4">
-            <Field label="Title"><Input value={lesson.title} onChange={(e) => setLesson({ ...lesson, title: e.target.value })} /></Field>
-            <Field label="Video URL" hint="YouTube, Vimeo or a direct .mp4 link"><Input value={lesson.videoUrl} onChange={(e) => setLesson({ ...lesson, videoUrl: e.target.value })} /></Field>
-            <Field label="Content / notes"><Textarea rows={5} value={lesson.content} onChange={(e) => setLesson({ ...lesson, content: e.target.value })} /></Field>
+            <Field label="Video title"><Input value={lesson.title} onChange={(e) => setLesson({ ...lesson, title: e.target.value })} placeholder="e.g. Introduction to SEO" autoFocus /></Field>
+            <Field label="Video URL" error={check && !check.ok ? check.message : undefined} hint="YouTube link (watch, youtu.be or Shorts), Vimeo, or a direct .mp4 link. Leave empty for a text-only lesson.">
+              <Input value={lesson.videoUrl} onChange={(e) => setLesson({ ...lesson, videoUrl: e.target.value })} placeholder="https://youtu.be/…" inputMode="url" />
+            </Field>
+            {previewId && (
+              <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-2">
+                <SafeImg src={youtubeThumb(previewId)} className="h-16 w-28 shrink-0 rounded object-cover" fallback={<span className="h-16 w-28 shrink-0 rounded bg-slate-200" />} />
+                <div className="min-w-0 text-xs">
+                  <p className="font-semibold text-emerald-800">Valid YouTube video</p>
+                  <a href={youtubeWatchUrl(lesson.videoUrl)!} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-emerald-700 underline">Open on YouTube <ExternalLink className="h-3 w-3" /></a>
+                </div>
+              </div>
+            )}
+            <Field label="Notes (optional)"><Textarea rows={4} value={lesson.content} onChange={(e) => setLesson({ ...lesson, content: e.target.value })} /></Field>
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Duration (min)"><Input type="number" value={lesson.durationMinutes} onChange={(e) => setLesson({ ...lesson, durationMinutes: Number(e.target.value) })} /></Field>
-              <Field label="Sort"><Input type="number" value={lesson.sort} onChange={(e) => setLesson({ ...lesson, sort: Number(e.target.value) })} /></Field>
+              <Field label="Duration (min)"><Input type="number" min={0} value={lesson.durationMinutes} onChange={(e) => setLesson({ ...lesson, durationMinutes: Number(e.target.value) })} /></Field>
+              <Field label="Order" hint="Lower numbers play first"><Input type="number" value={lesson.sort} onChange={(e) => setLesson({ ...lesson, sort: Number(e.target.value) })} /></Field>
             </div>
             <Toggle checked={lesson.isPreview} onChange={(v) => setLesson({ ...lesson, isPreview: v })} label="Free preview (visible to all members)" />
             {saveLesson.error && <Alert>{(saveLesson.error as Error).message}</Alert>}

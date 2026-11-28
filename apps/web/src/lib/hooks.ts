@@ -35,3 +35,23 @@ export interface PublicSettings {
 export function usePublicSettings() {
   return useQuery({ queryKey: ['public-settings'], queryFn: () => api.get<PublicSettings>('/settings/public'), staleTime: 5 * 60_000 });
 }
+
+/**
+ * Public GET that renders instantly from the last copy saved in this browser, then refreshes in the
+ * background. Keeps the home page usable while the API server is waking up.
+ */
+export function useCachedGet<T>(key: string, path: string) {
+  const storeKey = `cache:${path}`;
+  return useQuery({
+    queryKey: [key],
+    queryFn: async () => {
+      const data = await api.get<T>(path);
+      try { localStorage.setItem(storeKey, JSON.stringify(data)); } catch { /* storage full or blocked */ }
+      return data;
+    },
+    initialData: () => {
+      try { const raw = localStorage.getItem(storeKey); return raw ? (JSON.parse(raw) as T) : undefined; } catch { return undefined; }
+    },
+    initialDataUpdatedAt: 0, // always refetch once on mount
+  });
+}

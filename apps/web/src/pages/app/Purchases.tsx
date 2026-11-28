@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Button, Card, PageHeader, Spinner, StatusBadge, Table } from '../../components/ui';
 import { api } from '../../lib/api';
+import { useCachedGet } from '../../lib/hooks';
 import { formatDate, formatDateTime, formatINR, packageColor } from '../../lib/format';
 import type { CheckoutPayload, Package, Purchase } from '../../lib/types';
 import { PackageCards } from '../public/Home';
@@ -47,7 +48,7 @@ interface UpgradeOptions {
 export function Upgrade() {
   const navigate = useNavigate();
   const opts = useQuery({ queryKey: ['upgrade-options'], queryFn: () => api.get<UpgradeOptions>('/payments/upgrade-options'), retry: false });
-  const packages = useQuery({ queryKey: ['packages'], queryFn: () => api.get<Package[]>('/packages') });
+  const packages = useCachedGet<Package[]>('packages', '/packages');
   const start = useMutation({
     mutationFn: (packageId: string) => api.post<CheckoutPayload>('/payments/upgrade', { packageId }),
     onSuccess: (payload) => navigate(`/app/checkout/${payload.purchaseId}`),

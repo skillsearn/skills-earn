@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Circle, Lock, PlayCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Circle, ExternalLink, Lock, PlayCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner } from '../../components/ui';
+import { Alert, Badge, Button, Card, Empty, PageHeader, SafeImg, Spinner } from '../../components/ui';
 import { api } from '../../lib/api';
 import type { CourseSummary, Lesson } from '../../lib/types';
+import { embedUrl, imageUrl, youtubeId, youtubeThumb, youtubeWatchUrl } from '../../lib/video';
 
 export function Courses() {
   const { data, isLoading } = useQuery({ queryKey: ['courses'], queryFn: () => api.get<CourseSummary[]>('/courses') });
@@ -21,7 +22,7 @@ export function Courses() {
             return (
               <Link key={c.id} to={`/app/courses/${c.slug}`} className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md">
                 <div className="relative flex h-32 items-center justify-center bg-gradient-to-br from-neutral-900 via-ink to-brand-900">
-                  {c.thumbnailUrl ? <img src={c.thumbnailUrl} alt="" className="h-full w-full object-cover" /> : <PlayCircle className="h-12 w-12 text-brand-300" />}
+                  <SafeImg src={imageUrl(c.thumbnailUrl)} className="h-full w-full object-cover" fallback={<PlayCircle className="h-12 w-12 text-brand-300" />} />
                   {c.locked && (
                     <span className="absolute inset-0 flex items-center justify-center bg-slate-900/50 text-sm font-semibold text-white">
                       <Lock className="mr-1 h-4 w-4" /> Locked
@@ -54,14 +55,6 @@ export function Courses() {
   );
 }
 
-function embedUrl(url: string) {
-  const yt = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{11})/.exec(url);
-  if (yt) return `https://www.youtube-nocookie.com/embed/${yt[1]}`;
-  const vimeo = /vimeo\.com\/(\d+)/.exec(url);
-  if (vimeo) return `https://player.vimeo.com/video/${vimeo[1]}`;
-  return null;
-}
-
 export function CourseDetail() {
   const { slug } = useParams();
   const qc = useQueryClient();
@@ -79,6 +72,7 @@ export function CourseDetail() {
   if (error || !data) return <Alert>{(error as Error)?.message}</Alert>;
   const active = data.lessons.find((l) => l.id === activeId) ?? data.lessons.find((l) => !l.locked) ?? data.lessons[0];
   const embed = active?.videoUrl ? embedUrl(active.videoUrl) : null;
+  const watchUrl = active && !active.locked ? youtubeWatchUrl(active.videoUrl) : null;
 
   return (
     <>
@@ -94,13 +88,23 @@ export function CourseDetail() {
           {active && !active.locked ? (
             <Card>
               {embed ? (
-                <div className="aspect-video overflow-hidden rounded-lg bg-black">
-                  <iframe src={embed} title={active.title} className="h-full w-full" allow="accelerometer; encrypted-media; picture-in-picture" allowFullScreen />
+                <div className="-mx-4 -mt-4 aspect-video overflow-hidden rounded-t-xl bg-black sm:mx-0 sm:mt-0 sm:rounded-lg">
+                  <iframe key={active.id} src={embed} title={active.title} className="h-full w-full" loading="lazy"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />
                 </div>
               ) : active.videoUrl ? (
-                <video src={active.videoUrl} controls className="aspect-video w-full rounded-lg bg-black" />
+                <video key={active.id} src={active.videoUrl} controls playsInline preload="metadata" className="aspect-video w-full rounded-lg bg-black" />
               ) : null}
-              <h2 className="mt-4 text-lg font-semibold">{active.title}</h2>
+              <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+                <h2 className="text-lg font-semibold">{active.title}</h2>
+                {watchUrl && (
+                  <a href={watchUrl} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white hover:bg-red-700">
+                    <ExternalLink className="h-4 w-4" /> Watch on YouTube
+                  </a>
+                )}
+              </div>
               {active.content && <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700">{active.content}</p>}
               <div className="mt-6">
                 {active.completed ? (
@@ -123,10 +127,11 @@ export function CourseDetail() {
             {data.lessons.map((l, i) => (
               <li key={l.id}>
                 <button
-                  onClick={() => setActiveId(l.id)}
+                  onClick={() => { setActiveId(l.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
                   className={`flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-50 ${active?.id === l.id ? 'bg-brand-50' : ''}`}
                 >
-                  {l.locked ? <Lock className="h-4 w-4 text-slate-400" /> : l.completed ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <Circle className="h-4 w-4 text-slate-300" />}
+                  {l.locked ? <Lock className="h-4 w-4 shrink-0 text-slate-400" /> : l.completed ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" /> : <Circle className="h-4 w-4 shrink-0 text-slate-300" />}
+                  {youtubeId(l.videoUrl) && <SafeImg src={youtubeThumb(youtubeId(l.videoUrl)!, 'mq')} className="h-10 w-16 shrink-0 rounded object-cover" />}
                   <span className="flex-1">
                     <span className="font-medium text-slate-800">{i + 1}. {l.title}</span>
                     {l.durationMinutes ? <span className="block text-xs text-slate-500">{l.durationMinutes} min{l.isPreview ? ' · preview' : ''}</span> : null}

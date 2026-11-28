@@ -19,6 +19,7 @@ import {
   Settings,
   ShieldAlert,
   Tag,
+  Trophy,
   User,
   Users,
   Wallet,
@@ -133,21 +134,7 @@ export function PublicLayout() {
 
 type NavItem = [to: string, label: string, icon: ReactNode, end?: boolean];
 
-const CREDIT_URL = 'https://sabkasaathidigitalservices.com/';
-
-function Credit() {
-  return (
-    <p className="no-print mt-10 text-center text-xs text-slate-400">
-      A little digital magic by{' '}
-      <a href={CREDIT_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-600 hover:underline">
-        Sabka Saathi Digital Services
-      </a>{' '}
-      ✨
-    </p>
-  );
-}
-
-function Shell({ nav, title, badge, tabs, footer }: { nav: NavItem[]; title: string; badge?: ReactNode; tabs?: NavItem[]; footer?: ReactNode }) {
+function Shell({ nav, title, badge, tabs }: { nav: NavItem[]; title: string; badge?: ReactNode; tabs?: NavItem[] }) {
   const { me, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -228,7 +215,6 @@ function Shell({ nav, title, badge, tabs, footer }: { nav: NavItem[]; title: str
         <Suspense key={pathname} fallback={<Spinner />}>
           <Outlet />
         </Suspense>
-        {footer}
       </main>
       {tabs && (
         <nav className="no-print fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
@@ -276,6 +262,7 @@ export function AppLayout() {
     ['/app/income', 'Income & Wallet', <Wallet className={i} />],
     ['/app/withdrawals', 'Withdrawals', <Banknote className={i} />],
     ['/app/courses', 'My Courses', <GraduationCap className={i} />],
+    ['/app/leaderboard', 'Leaderboard', <Trophy className={i} />],
     ['/app/purchases', 'Purchases', <Receipt className={i} />],
     ['/app/upgrade', 'Upgrade Package', <ArrowUpCircle className={i} />],
     ['/app/notifications', 'Notifications', <Bell className={i} />],
@@ -289,7 +276,7 @@ export function AppLayout() {
     ['/app/withdrawals', 'Withdraw', <Banknote className={t} />],
     ['/app/courses', 'Courses', <GraduationCap className={t} />],
   ];
-  return <Shell nav={nav} title="Member area" badge={<NotificationBell />} tabs={tabs} footer={<Credit />} />;
+  return <Shell nav={nav} title="Member area" badge={<NotificationBell />} tabs={tabs} />;
 }
 
 export function AdminLayout() {

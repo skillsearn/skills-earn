@@ -189,6 +189,15 @@ function ManualPayment({ purchaseId, amount, packageName, info, onSubmitted }: {
     : '';
   const hasBank = !!(info.accountNumber && info.ifsc);
 
+  // Nothing to pay to: don't ask for a screenshot of a payment the member cannot make.
+  if (!info.qrUrl && !info.upiId && !hasBank) {
+    return (
+      <div className="mt-5">
+        <Alert tone="amber">UPI / bank transfer details are being updated. Please use <b>Pay online</b> above, or try this option again later.</Alert>
+      </div>
+    );
+  }
+
   return (
     <div className="mt-5 space-y-5">
       <div className="rounded-xl border border-slate-200 p-4">
@@ -223,7 +232,6 @@ function ManualPayment({ purchaseId, amount, packageName, info, onSubmitted }: {
             ]} />
           </div>
         )}
-        {!info.qrUrl && !info.upiId && !hasBank && <Alert tone="amber">Payment details are not set up yet. Please contact support.</Alert>}
         {info.instructions && <p className="mt-3 whitespace-pre-line text-xs text-slate-600">{info.instructions}</p>}
       </div>
 

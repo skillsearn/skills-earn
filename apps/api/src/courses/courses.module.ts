@@ -13,9 +13,10 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
 } from '@nestjs/common';
 import { PartialType } from '@nestjs/mapped-types';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { AuthUser, ClientIp, CurrentUser, Public, Roles } from '../common/auth';
 import { AuditService } from '../common/audit.service';
 import { SupabaseService, toHttpError, unwrap } from '../common/supabase.service';
@@ -51,6 +52,10 @@ export class LessonDto {
   @IsOptional() @IsBoolean() isPreview?: boolean;
 }
 export class UpdateLessonDto extends PartialType(LessonDto) {}
+
+export class LessonOrderDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsUUID('all', { each: true }) ids: string[];
+}
 
 const COURSE_MAP: Record<string, string> = {
   title: 'title', slug: 'slug', description: 'description', thumbnailUrl: 'thumbnail_url', category: 'category',
@@ -249,6 +254,19 @@ export class CoursesService {
     return toCamel(unwrap(await this.supabase.db.from('lessons').update(mapRow(dto, LESSON_MAP)).eq('id', id).select().single()));
   }
 
+  /** Saves a new lesson order: position i gets sort = i + 1. Only lessons of this course are touched. */
+  async reorderLessons(courseId: string, ids: string[]) {
+    const current = unwrap(await this.supabase.db.from('lessons').select('id').eq('course_id', courseId)) as { id: string }[];
+    const known = new Set(current.map((l) => l.id));
+    if (ids.length !== known.size || new Set(ids).size !== ids.length || ids.some((x) => !known.has(x))) {
+      throw new BadRequestException({ code: 'LESSON_ORDER_STALE', message: 'The video list changed. Reload the page and try again.' });
+    }
+    const results = await Promise.all(ids.map((lid, i) => this.supabase.db.from('lessons').update({ sort: i + 1 }).eq('id', lid).eq('course_id', courseId)));
+    const failed = results.find((r) => r.error);
+    if (failed?.error) throw toHttpError(failed.error);
+    return { ok: true };
+  }
+
   async removeLesson(id: string) {
     unwrap(await this.supabase.db.from('lessons').delete().eq('id', id));
     return { ok: true };
@@ -305,6 +323,9 @@ export class CoursesController {
 
   @Roles('admin') @Post('admin/courses/:id/lessons')
   addLesson(@Param('id', ParseUUIDPipe) id: string, @Body() dto: LessonDto) { return this.courses.addLesson(id, dto); }
+
+  @Roles('admin') @Put('admin/courses/:id/lessons/order')
+  reorderLessons(@Param('id', ParseUUIDPipe) id: string, @Body() dto: LessonOrderDto) { return this.courses.reorderLessons(id, dto.ids); }
 
   @Roles('admin') @Patch('admin/lessons/:id')
   updateLesson(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateLessonDto) { return this.courses.updateLesson(id, dto); }

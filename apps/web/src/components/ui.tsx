@@ -159,6 +159,13 @@ export function Spinner({ label }: { label?: string }) {
   );
 }
 
+/** Lazy-loaded image that renders `fallback` instead of a broken-image icon when the URL is missing or fails. */
+export function SafeImg({ src, fallback = null, className, alt = '', eager }: { src: string | null | undefined; fallback?: ReactNode; className?: string; alt?: string; eager?: boolean }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return <>{fallback}</>;
+  return <img src={src} alt={alt} className={className} loading={eager ? 'eager' : 'lazy'} decoding="async" onError={() => setFailed(src)} />;
+}
+
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="py-10 text-center">

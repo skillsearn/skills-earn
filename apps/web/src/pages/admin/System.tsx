@@ -154,6 +154,9 @@ function ManualPaymentCard() {
     <Card title="Manual payment (UPI / bank transfer)" className="lg:col-span-2">
       <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }} className="space-y-4">
         <Toggle checked={f.enabled} onChange={(v) => setF({ ...f, enabled: v })} label="Allow members to pay manually and upload a payment screenshot" />
+        {f.enabled && !q.data?.qrUrl && !q.data?.upiId && !(q.data?.accountNumber && q.data?.ifsc) && (
+          <Alert tone="amber">Members cannot pay by UPI / bank yet: add a UPI ID, a QR code or bank details below and save.</Alert>
+        )}
         <p className="text-xs text-slate-500">Members see these details at checkout (alongside Razorpay, or alone if Razorpay is unavailable). Screenshots arrive in Payments → Screenshot submitted.</p>
         <div className="grid gap-6 md:grid-cols-[1fr_auto]">
           <div className="grid gap-4 sm:grid-cols-2">

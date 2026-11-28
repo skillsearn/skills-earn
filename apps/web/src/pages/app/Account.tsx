@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Button, Card, Field, Input, PasswordInput, KV, PageHeader, Pagination } from '../../components/ui';
+import { Alert, Button, Card, Field, Input, PasswordInput, KV, PageHeader, Pagination, SafeImg } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { usePaged } from '../../lib/hooks';
@@ -35,6 +35,34 @@ export function Notifications() {
         {list.data && <Pagination page={list.page} pageSize={list.pageSize} total={list.data.total} onPage={list.setPage} />}
       </Card>
     </>
+  );
+}
+
+/** Profile photo, shown on the leaderboard. */
+function AvatarUpload() {
+  const { me, refresh } = useAuth();
+  const [err, setErr] = useState('');
+  const upload = useMutation({
+    mutationFn: async (file: File) => api.post('/me/avatar', { image: await imageToDataUrl(file, 400, 0.88) }),
+    onSuccess: () => refresh(),
+    onError: (e: Error) => setErr(e.message),
+  });
+  if (!me) return null;
+  const initials = me.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+  return (
+    <div className="mb-4 flex items-center gap-4 border-b border-slate-100 pb-4">
+      <SafeImg src={me.avatarUrl} className="h-16 w-16 rounded-full object-cover ring-2 ring-brand-300"
+        fallback={<span className="flex h-16 w-16 items-center justify-center rounded-full bg-ink text-lg font-bold text-brand-200 ring-2 ring-brand-300">{initials}</span>} />
+      <div>
+        <label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          {upload.isPending ? 'Uploading…' : me.avatarUrl ? 'Change photo' : 'Upload photo'}
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={upload.isPending}
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; setErr(''); if (f) upload.mutate(f); }} />
+        </label>
+        <p className="mt-1 text-xs text-slate-500">Shown on the leaderboard. PNG or JPG.</p>
+        {err && <p className="mt-1 text-xs text-rose-600">{err}</p>}
+      </div>
+    </div>
   );
 }
 
@@ -75,6 +103,7 @@ export function Profile() {
       <PageHeader title="Profile" subtitle="Account, package and payout details." />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Account">
+          <AvatarUpload />
           <KV
             items={[
               ['User ID', me.userCode],

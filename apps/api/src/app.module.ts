@@ -13,6 +13,7 @@ import { UploadsModule } from './common/uploads.service';
 import { CoursesModule } from './courses/courses.module';
 import { HealthModule } from './health/health.module';
 import { JobsModule } from './jobs/jobs.module';
+import { LeaderboardModule } from './leaderboard/leaderboard.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PackagesModule } from './packages/packages.module';
 import { PaymentsModule } from './payments/payments.module';
@@ -37,6 +38,7 @@ import { WithdrawalsModule } from './withdrawals/withdrawals.module';
     WithdrawalsModule,
     ReferralsModule,
     CoursesModule,
+    LeaderboardModule,
     NotificationsModule,
     AdminModule,
     JobsModule,

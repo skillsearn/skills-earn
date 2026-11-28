@@ -41,6 +41,17 @@ export class UploadsService {
     return data.signedUrl;
   }
 
+  /** Signs many paths in one request. Returns path → URL (missing/failed paths are left out). */
+  async signedUrls(paths: (string | null | undefined)[], expiresIn = 3600): Promise<Map<string, string>> {
+    const list = [...new Set(paths.filter((p): p is string => !!p))];
+    const out = new Map<string, string>();
+    if (!list.length) return out;
+    const { data, error } = await this.supabase.db.storage.from(BUCKET).createSignedUrls(list, expiresIn);
+    if (error) this.logger.warn(`Signed URLs failed: ${error.message}`);
+    for (const r of data ?? []) if (r.path && r.signedUrl && !r.error) out.set(r.path, r.signedUrl);
+    return out;
+  }
+
   async remove(path: string | null | undefined) {
     if (path) await this.supabase.db.storage.from(BUCKET).remove([path]).catch(() => undefined);
   }

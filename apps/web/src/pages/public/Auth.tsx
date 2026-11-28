@@ -6,7 +6,7 @@ import { Alert, Button, Field, Input, PasswordInput, Spinner } from '../../compo
 import { Logo } from '../../components/layouts';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { useDebounced, usePublicSettings } from '../../lib/hooks';
+import { useCachedGet, useDebounced, usePublicSettings } from '../../lib/hooks';
 import { formatINR } from '../../lib/format';
 import { supabase } from '../../lib/supabase';
 import type { Package } from '../../lib/types';
@@ -80,7 +80,7 @@ export function Register() {
   const { register } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const packages = useQuery({ queryKey: ['packages'], queryFn: () => api.get<Package[]>('/packages') });
+  const packages = useCachedGet<Package[]>('packages', '/packages');
   const referralRequired = usePublicSettings().data?.registration.referralRequired ?? true;
   const [form, setForm] = useState({
     fullName: '', email: '', mobile: '', password: '', confirm: '', packageId: '',

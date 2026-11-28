@@ -32,6 +32,7 @@ export interface Me {
   packageActivatedAt: string | null;
   payoutDetails: PayoutDetails | null;
   upiQrUrl?: string | null;
+  avatarUrl?: string | null;
   createdAt: string;
   activePackage: { id: string; name: string; slug: string; level: number; price: string; maxGenerations: number } | null;
   sponsor: { userCode: string; fullName: string } | null;
@@ -290,4 +291,24 @@ export interface DiscountCode {
   uses: number;
   discount: number;
   revenue: number;
+}
+
+export type LeaderboardPeriod = 'daily' | 'weekly' | 'monthly';
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  userCode: string;
+  avatarUrl: string | null;
+  total: number;
+  isMe: boolean;
+}
+export interface Leaderboard {
+  period: LeaderboardPeriod;
+  offset: number;
+  start: string;
+  end: string;
+  participants: number;
+  entries: LeaderboardEntry[];
+  me: { rank: number; total: number } | null;
 }
