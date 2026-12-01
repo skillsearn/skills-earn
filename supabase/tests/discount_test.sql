@@ -15,7 +15,10 @@ begin
                       else (select referral_code from profiles where id = (select id from ids where name = 'boss')) end;
     perform create_profile(v_id, initcap(n), n || '@test.local', '+91900000100' || length(n) || substr(n, length(n)), v_sponsor);
     insert into ids values (n, v_id);
+    -- A sponsor needs an active package (0011): activate while building the tree, reset below.
+    update profiles set active_package_id = (select id from packages where slug = 'gold') where id = v_id;
   end loop;
+  update profiles set active_package_id = null where id in (select id from ids);
   update profiles set active_package_id = (select id from packages where slug = 'diamond') where id = (select id from ids where name = 'boss');
 end $$;
 

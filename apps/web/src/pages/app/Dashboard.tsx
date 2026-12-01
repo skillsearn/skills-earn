@@ -1,14 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, CalendarClock, Clock, IndianRupee, Layers, Share, Share2, TrendingUp, Users, Wallet } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, Clock, IndianRupee, Layers, Lock, Share, Share2, TrendingUp, Users, Wallet } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Button, Card, CopyButton, Empty, PageHeader, Spinner, Stat } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatINR, packageColor, pct, scheduleText, whatsappShare } from '../../lib/format';
+import { LIVE } from '../../lib/hooks';
 import type { Notification, TeamSummary, WalletSummary, WithdrawalSchedule } from '../../lib/types';
 
 interface DashboardData {
-  profile: { userCode: string; fullName: string; referralCode: string; activePackage: { name: string; level: number; maxGenerations: number } | null };
+  profile: { userCode: string; fullName: string; activePackage: { name: string; level: number; maxGenerations: number } | null };
   wallet: WalletSummary;
   team: TeamSummary;
   withdrawal: WithdrawalSchedule;
@@ -42,9 +44,22 @@ export function ReferralCard({ link, code }: { link: string; code: string }) {
   );
 }
 
+/** Shown instead of the referral card until a package is active. */
+export function ReferralLocked() {
+  return (
+    <Card title={<span className="flex items-center gap-2"><Lock className="h-4 w-4 text-slate-400" /> Invite & earn</span>}>
+      <p className="text-sm text-slate-600">Your referral code, referral link and earnings unlock after you purchase a plan.</p>
+      <Link to="/app/upgrade" className="btn-gold mt-3 inline-flex rounded-lg px-4 py-2 text-sm font-semibold">Choose a plan</Link>
+    </Card>
+  );
+}
+
 export default function Dashboard() {
-  const { me } = useAuth();
-  const { data, isLoading, error } = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<DashboardData>('/me/dashboard') });
+  const { me, refresh } = useAuth();
+  const { data, isLoading, error } = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<DashboardData>('/me/dashboard'), ...LIVE });
+  // Package just activated (e.g. admin verified the payment): load the new referral code.
+  const unlocked = !!data?.profile.activePackage && !!me && !me.referralLink;
+  useEffect(() => { if (unlocked) void refresh(); }, [unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (isLoading) return <Spinner />;
   if (error || !data) return <Alert>{(error as Error)?.message ?? 'Failed to load'}</Alert>;
@@ -120,7 +135,7 @@ export default function Dashboard() {
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        {me && <ReferralCard link={me.referralLink} code={me.referralCode} />}
+        {me?.referralLink && me.referralCode ? <ReferralCard link={me.referralLink} code={me.referralCode} /> : <ReferralLocked />}
         <Card title="Recent notifications" actions={<Link to="/app/notifications" className="text-sm font-medium text-brand-600">View all</Link>}>
           {data.notifications.length ? (
             <ul className="divide-y divide-slate-100">

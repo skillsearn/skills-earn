@@ -19,7 +19,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
-import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { randomUUID } from 'crypto';
 import type { Request } from 'express';
 import { AuthCache, AuthUser, ClientIp, CurrentUser, Public, Roles } from '../common/auth';
@@ -56,7 +56,8 @@ export class ManualVerifyDto {
 }
 
 export class ManualProofDto {
-  @IsString() @MaxLength(8_000_000) image: string;
+  @IsOptional() @IsString() @MaxLength(8_000_000) image?: string; // single screenshot (older web builds)
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(5) @IsString({ each: true }) @MaxLength(8_000_000, { each: true }) images?: string[];
   @IsString() @MinLength(6) @MaxLength(40) utr: string;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }
@@ -80,6 +81,7 @@ interface PurchaseRow {
   provider: string | null;
   provider_order_id: string | null;
   manual_proof_path: string | null;
+  manual_proof_paths: string[] | null;
   manual_utr: string | null;
   manual_submitted_at: string | null;
   list_amount: string | null;
@@ -153,6 +155,9 @@ export class PaymentsService {
 
     // 100 % discount: nothing to pay, the member activates directly.
     if (amount === 0) return { ...base, provider: 'free' as const };
+
+    // Admin has hidden "Pay online". A payment already in progress is still verified (verify / webhook).
+    if (!(await this.settings.onlineEnabled())) return { ...base, provider: 'manual' as const };
 
     if (this.provider === 'mock') {
       if (p.provider !== 'mock') await this.supabase.db.from('purchases').update({ provider: 'mock' }).eq('id', p.id);
@@ -396,20 +401,28 @@ export class PaymentsService {
       throw new BadRequestException({ code: 'UTR_ALREADY_USED', message: 'This UTR has already been submitted for another payment' });
     }
 
-    const path = await this.uploads.uploadImage(`payment-proofs/${user.id}`, dto.image);
+    const images = dto.images?.length ? dto.images : dto.image ? [dto.image] : [];
+    if (!images.length) throw new BadRequestException({ code: 'SCREENSHOT_REQUIRED', message: 'Upload at least one payment screenshot' });
+    const saved = await Promise.allSettled(images.map((img) => this.uploads.uploadImage(`payment-proofs/${user.id}`, img)));
+    const paths = saved.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const bad = saved.find((r) => r.status === 'rejected');
+    if (bad) {
+      await Promise.all(paths.map((x) => this.uploads.remove(x)));
+      throw (bad as PromiseRejectedResult).reason;
+    }
     const now = new Date().toISOString();
     unwrap(
       await this.supabase.db.from('purchases').update({
-        status: 'pending', manual_proof_path: path, manual_utr: utr, manual_note: dto.note?.trim() || null, manual_submitted_at: now,
+        status: 'pending', manual_proof_path: paths[0], manual_proof_paths: paths, manual_utr: utr, manual_note: dto.note?.trim() || null, manual_submitted_at: now,
       }).eq('id', p.id).in('status', ['pending', 'failed']),
     );
-    await this.logEvent(p.id, 'manual', 'proof.submitted', { utr, path, note: dto.note ?? null, previous: p.manual_proof_path });
+    await this.logEvent(p.id, 'manual', 'proof.submitted', { utr, paths, note: dto.note ?? null, previous: p.manual_proof_paths?.length ? p.manual_proof_paths : p.manual_proof_path });
 
     const { data: admins } = await this.supabase.db.from('profiles').select('id').eq('role', 'admin');
     if (admins?.length) {
       await this.supabase.db.from('notifications').insert(admins.map((a: { id: string }) => ({
         user_id: a.id, type: 'manual_payment', title: 'Manual payment to verify',
-        body: `${user.userCode} uploaded a payment screenshot for ${formatAmount(p.amount)} (UTR ${utr}).`, link: '/admin/payments',
+        body: `${user.userCode} uploaded ${paths.length} payment screenshot${paths.length === 1 ? '' : 's'} for ${formatAmount(p.amount)} (UTR ${utr}).`, link: '/admin/payments',
       })));
     }
     return { ok: true, purchaseId: p.id, submittedAt: now, utr };
@@ -451,8 +464,8 @@ export class PaymentsService {
         .eq('purchase_id', id).order('level').then(unwrap),
     ]);
     if (!purchase) throw new NotFoundException({ code: 'PURCHASE_NOT_FOUND', message: 'Purchase not found' });
-    const proofUrl = await this.uploads.signedUrl((purchase as PurchaseRow).manual_proof_path);
-    return toCamel({ purchase: { ...purchase, proof_url: proofUrl }, events, commissions });
+    const proofUrls = await this.uploads.proofUrls(purchase as PurchaseRow);
+    return toCamel({ purchase: { ...purchase, proof_url: proofUrls[0] ?? null, proof_urls: proofUrls }, events, commissions });
   }
 
   async manualVerify(id: string, dto: ManualVerifyDto, actor: AuthUser, ip: string | null) {

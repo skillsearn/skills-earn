@@ -1,5 +1,5 @@
 /** Reads an image file, downsizes it (phone screenshots can be 5–10 MB) and returns a data URL for upload. */
-export async function imageToDataUrl(file: File, maxSide = 1800, quality = 0.85): Promise<string> {
+export async function imageToDataUrl(file: File, maxSide = 1800, quality = 0.85, keepBelow = 1.5 * 1024 * 1024): Promise<string> {
   if (!/^image\/(png|jpe?g|webp|heic|heif)$/i.test(file.type) && !/\.(png|jpe?g|webp)$/i.test(file.name)) {
     throw new Error('Choose a PNG, JPG or WEBP image');
   }
@@ -16,7 +16,7 @@ export async function imageToDataUrl(file: File, maxSide = 1800, quality = 0.85)
     i.src = raw;
   });
   const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-  if (scale === 1 && file.size < 1.5 * 1024 * 1024 && /^image\/(png|jpe?g|webp)$/i.test(file.type)) return raw;
+  if (scale === 1 && file.size < keepBelow && /^image\/(png|jpe?g|webp)$/i.test(file.type)) return raw;
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(img.width * scale);
   canvas.height = Math.round(img.height * scale);

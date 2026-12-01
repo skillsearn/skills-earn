@@ -286,7 +286,9 @@ export class AuthService {
       this.uploads.signedUrl(p.avatar_path, 24 * 3600),
     ]);
     const { avatar_path: _a, ...rest } = p;
-    return { ...toCamel<Record<string, unknown>>(rest), upiQrUrl, avatarUrl, referralLink: this.referralLink(p.referral_code) };
+    // The referral code and link exist for a member only once a package is active.
+    const code = p.role === 'admin' || p.active_package ? p.referral_code : null;
+    return { ...toCamel<Record<string, unknown>>(rest), upiQrUrl, avatarUrl, referralCode: code, referralLink: code ? this.referralLink(code) : null };
   }
 
   async changePassword(user: AuthUser, dto: ChangePasswordDto, ip: string | null) {

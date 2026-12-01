@@ -29,10 +29,10 @@ export class ReferralsService {
   async validate(code: string) {
     const { data } = await this.supabase.db
       .from('profiles')
-      .select('user_code, full_name, status')
+      .select('user_code, full_name, status, role, active_package_id')
       .eq('referral_code', code.trim().toUpperCase())
       .maybeSingle();
-    if (!data || data.status !== 'active') return { valid: false };
+    if (!data || data.status !== 'active' || (data.role !== 'admin' && !data.active_package_id)) return { valid: false };
     // Expose only first name + user id to the public.
     return { valid: true, userCode: data.user_code, name: String(data.full_name).split(' ')[0] };
   }
@@ -40,12 +40,13 @@ export class ReferralsService {
   async summary(user: AuthUser) {
     const [team, prof] = await Promise.all([
       this.supabase.rpc('team_summary', { p_user: user.id }),
-      this.supabase.db.from('profiles').select('referral_code').eq('id', user.id).single().then(unwrap),
+      this.supabase.db.from('profiles').select('referral_code, role, active_package_id').eq('id', user.id).single().then(unwrap),
     ]);
+    const code = prof.role === 'admin' || prof.active_package_id ? prof.referral_code : null;
     return {
       ...(team as object),
-      referralCode: prof.referral_code,
-      referralLink: `${this.config.get('SITE_URL')}/register?ref=${prof.referral_code}`,
+      referralCode: code,
+      referralLink: code ? `${this.config.get('SITE_URL')}/register?ref=${code}` : null,
     };
   }
 

@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Crown, Flame, Medal, Trophy, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crown, Flame, Gift, Medal, Trophy, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert, Card, PageHeader, SafeImg, Spinner, Tabs, cx } from '../../components/ui';
@@ -77,6 +77,30 @@ function Podium({ top }: { top: LeaderboardEntry[] }) {
   );
 }
 
+/** Gift category: the one member with the highest direct income in the period. */
+function ActiveIncomeWinner({ b }: { b: Board }) {
+  const w = b.topDirect;
+  return (
+    <section className="mb-6 rounded-2xl border-2 border-brand-400 bg-linear-to-r from-brand-100 via-brand-50 to-white p-5 shadow-sm" aria-label="Highest Active Income">
+      <p className="flex items-center gap-2 text-sm font-bold text-brand-900"><Gift className="h-5 w-5 text-brand-600" /> Highest Active Income (Direct Income)</p>
+      <p className="mt-0.5 text-xs text-slate-600">{periodLabel(b)} · Direct income of one person only. Generation and turnover income are not counted.</p>
+      {w ? (
+        <div className="mt-4 flex items-center gap-4">
+          <Avatar e={w} size="h-16 w-16 text-lg" ring="ring-brand-400" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-lg font-extrabold text-ink">{w.name}{w.isMe && <span className="ml-2 rounded bg-brand-300 px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-900">You</span>}</p>
+            <p className="text-xs text-slate-500">{w.userCode}</p>
+          </div>
+          <div className="shrink-0 text-right">
+            <Crown className="ml-auto h-6 w-6 text-brand-500" aria-hidden />
+            <p className="text-lg font-extrabold text-brand-700">{formatINR(w.total, true)}</p>
+          </div>
+        </div>
+      ) : <p className="mt-3 text-sm text-slate-600">No direct income {b.offset === 0 ? 'yet. Make a direct sale to take this spot.' : 'in this period.'}</p>}
+    </section>
+  );
+}
+
 export function Leaderboard() {
   const { me } = useAuth();
   const [period, setPeriod] = useState<LeaderboardPeriod>('daily');
@@ -113,6 +137,7 @@ export function Leaderboard() {
       </div>
 
       {q.error && <div className="mb-4"><Alert>{(q.error as Error).message}</Alert></div>}
+      {b && <ActiveIncomeWinner b={b} />}
       {!b ? <Spinner /> : (
         <div className={cx('grid gap-6 lg:grid-cols-[1.2fr_1fr] transition-opacity', q.isPlaceholderData && 'opacity-60')}>
           <section className="relative overflow-hidden rounded-2xl bg-ink px-4 pb-0 pt-6 text-white shadow-xl sm:px-8">

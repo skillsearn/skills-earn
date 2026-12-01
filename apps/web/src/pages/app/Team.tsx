@@ -5,7 +5,7 @@ import { api } from '../../lib/api';
 import { useDebounced, usePaged } from '../../lib/hooks';
 import { formatDate } from '../../lib/format';
 import type { DownlineMember, TeamSummary } from '../../lib/types';
-import { ReferralCard } from './Dashboard';
+import { ReferralCard, ReferralLocked } from './Dashboard';
 
 /** From the viewer's point of view: L1 purchases pay direct, L2–L4 pay generation 1–3, L5+ pay turnover income. */
 const depthLabel = (d: number) =>
@@ -24,9 +24,9 @@ export default function Team() {
   return (
     <>
       <PageHeader title="My Team" subtitle="Members registered directly or indirectly below you." />
-      {s?.referralLink && (
+      {s && (
         <div className="mb-6">
-          <ReferralCard link={s.referralLink} code={s.referralCode!} />
+          {s.referralLink && s.referralCode ? <ReferralCard link={s.referralLink} code={s.referralCode} /> : <ReferralLocked />}
         </div>
       )}
       <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">

@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Module, Param, Post, Put } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, validateSync } from 'class-validator';
+import { SkipThrottle } from '@nestjs/throttler';
 import { AuthUser, ClientIp, CurrentUser, Public, Roles } from '../common/auth';
 import { AuditService } from '../common/audit.service';
 import { SupabaseService, unwrap } from '../common/supabase.service';
@@ -34,6 +35,10 @@ export class RegistrationSettingsDto {
   @IsBoolean() referralRequired: boolean;
 }
 
+export class OnlinePaymentSettingsDto {
+  @IsBoolean() enabled: boolean;
+}
+
 /** Where members send manual (non-gateway) payments. The QR image is uploaded separately (qrPath). */
 export class ManualPaymentSettingsDto {
   @IsBoolean() enabled: boolean;
@@ -60,6 +65,7 @@ const SCHEMAS = {
   commission: CommissionSettingsDto,
   registration: RegistrationSettingsDto,
   manualPayment: ManualPaymentSettingsDto,
+  onlinePayment: OnlinePaymentSettingsDto,
 } as const;
 export type SettingKey = keyof typeof SCHEMAS;
 
@@ -69,6 +75,7 @@ export interface AllSettings {
   commission: CommissionSettingsDto;
   registration: RegistrationSettingsDto;
   manualPayment: ManualPaymentSettings;
+  onlinePayment?: OnlinePaymentSettingsDto;
 }
 
 @Injectable()
@@ -102,6 +109,8 @@ export class SettingsService {
     }
     const before = await this.get(key as SettingKey);
     const clean: Record<string, unknown> = { ...dto };
+    // Nobody earns referral commission without an active package.
+    if (key === 'commission') clean.directRequiresActivePackage = true;
     // The QR image path is only changed through uploadManualQr().
     if (key === 'manualPayment') clean.qrPath = (before as ManualPaymentSettings | null)?.qrPath ?? '';
     unwrap(
@@ -112,6 +121,12 @@ export class SettingsService {
     );
     await this.audit.log({ actorId: actor.id, action: `settings.${key}.update`, entity: 'settings', entityId: key, before, after: clean, ip });
     return clean;
+  }
+
+  /** Is "Pay online" offered at checkout? Off until the admin switches it on. */
+  async onlineEnabled(): Promise<boolean> {
+    const { data } = await this.supabase.db.from('app_settings').select('value').eq('key', 'onlinePayment').maybeSingle();
+    return (data?.value as OnlinePaymentSettingsDto | undefined)?.enabled === true;
   }
 
   /** Manual payment details with a signed QR URL (members see this at checkout). */
@@ -147,6 +162,7 @@ export class SettingsService {
       upgrade: { windowDays: s.upgrade.windowDays },
       commission: { maxGenerations: s.commission.maxGenerations ?? 50 },
       registration: s.registration,
+      onlinePayment: { enabled: s.onlinePayment?.enabled === true },
     };
   }
 }
@@ -156,6 +172,7 @@ export class SettingsController {
   constructor(private readonly settings: SettingsService) {}
 
   @Public()
+  @SkipThrottle()
   @Get('settings/public')
   publicSettings() {
     return this.settings.publicView();

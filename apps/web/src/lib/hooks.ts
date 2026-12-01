@@ -29,18 +29,22 @@ export function useDebounced<T>(value: T, ms = 350): T {
 export interface PublicSettings {
   registration: { referralRequired: boolean };
   commission: { maxGenerations: number };
+  onlinePayment?: { enabled: boolean };
 }
 
+/** Data an admin can change at any moment: refetch on open, on tab focus and every 15 s while visible. */
+export const LIVE = { staleTime: 0, refetchOnWindowFocus: true, refetchInterval: 15_000 } as const;
+
 /** Public platform settings (referral rule, turnover depth). */
-export function usePublicSettings() {
-  return useQuery({ queryKey: ['public-settings'], queryFn: () => api.get<PublicSettings>('/settings/public'), staleTime: 5 * 60_000 });
+export function usePublicSettings(live = false) {
+  return useQuery({ queryKey: ['public-settings'], queryFn: () => api.get<PublicSettings>('/settings/public'), ...(live ? LIVE : { staleTime: 5 * 60_000 }) });
 }
 
 /**
  * Public GET that renders instantly from the last copy saved in this browser, then refreshes in the
  * background. Keeps the home page usable while the API server is waking up.
  */
-export function useCachedGet<T>(key: string, path: string) {
+export function useCachedGet<T>(key: string, path: string, opts: Partial<typeof LIVE> = {}) {
   const storeKey = `cache:${path}`;
   return useQuery({
     queryKey: [key],
@@ -53,5 +57,6 @@ export function useCachedGet<T>(key: string, path: string) {
       try { const raw = localStorage.getItem(storeKey); return raw ? (JSON.parse(raw) as T) : undefined; } catch { return undefined; }
     },
     initialDataUpdatedAt: 0, // always refetch once on mount
+    ...opts,
   });
 }

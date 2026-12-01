@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Clock, CreditCard, FlaskConical, Gift, ImagePlus, QrCode, ShieldCheck, Smartphone, Tag, X } from 'lucide-react';
-import { FormEvent, ReactNode, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Button, Card, CopyButton, Field, Input, KV, PageHeader, Spinner, Tabs, Textarea } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime, formatINR } from '../../lib/format';
+import { usePublicSettings } from '../../lib/hooks';
 import { imageToDataUrl } from '../../lib/image';
 import { openRazorpay } from '../../lib/razorpay';
 import type { CheckoutPayload, ManualPaymentInfo } from '../../lib/types';
@@ -55,6 +56,14 @@ export default function Checkout() {
   });
   const { pay, paying, error } = usePay(() => setDone(true));
   const queryClient = useQueryClient();
+  // Admin switched Pay online on/off while this page is open: reload the payment options.
+  const online = usePublicSettings(true).data?.onlinePayment?.enabled;
+  const [seenOnline, setSeenOnline] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (online === undefined || online === seenOnline) return;
+    if (seenOnline !== undefined) { setMethod('manual'); void checkout.refetch(); } // stay on the UPI form: a half-filled form must not be lost
+    setSeenOnline(online);
+  }, [online, seenOnline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (done) {
     return (
@@ -73,12 +82,12 @@ export default function Checkout() {
   const c = checkout.data;
   const free = c?.provider === 'free';
   const onlineAvailable = c && c.provider !== 'manual' && !free;
-  const active = method || (onlineAvailable ? 'online' : 'manual');
+  const active = (method === 'online' && !onlineAvailable ? '' : method) || (onlineAvailable ? 'online' : 'manual');
   const underReview = c?.proof && c.status === 'pending' && !reupload;
 
   return (
     <div className="mx-auto max-w-lg">
-      <PageHeader title="Complete your payment" subtitle="Pay online or by UPI / bank transfer. Your package is activated once the payment is verified." />
+      <PageHeader title="Complete your payment" subtitle={`${onlineAvailable ? 'Pay online or by' : 'Pay by'} UPI / bank transfer. Your package is activated once the payment is verified.`} />
       {checkout.isLoading && <Spinner />}
       {checkout.error && (
         <Alert>
@@ -165,7 +174,7 @@ export default function Checkout() {
                 <ManualPayment purchaseId={c.purchaseId} amount={c.amount} packageName={c.packageName} info={c.manual}
                   onSubmitted={() => { setReupload(false); checkout.refetch(); }} />
               )}
-              {!free && active === 'manual' && !c.manual && <div className="mt-4"><Alert tone="amber">Manual payment is not available right now. Please pay online.</Alert></div>}
+              {!free && active === 'manual' && !c.manual && <div className="mt-4"><Alert tone="amber">Payments are not available right now. Please try again later or contact support.</Alert></div>}
             </>
           )}
         </Card>
@@ -174,16 +183,37 @@ export default function Checkout() {
   );
 }
 
+const MAX_SHOTS = 5;
+
 function ManualPayment({ purchaseId, amount, packageName, info, onSubmitted }: { purchaseId: string; amount: number; packageName: string; info: ManualPaymentInfo; onSubmitted: () => void }) {
   const qc = useQueryClient();
-  const [image, setImage] = useState('');
+  const [images, setImages] = useState<string[]>([]);
+  const [reading, setReading] = useState(false);
   const [fileErr, setFileErr] = useState('');
   const [utr, setUtr] = useState('');
   const [note, setNote] = useState('');
   const submit = useMutation({
-    mutationFn: () => api.post(`/payments/${purchaseId}/manual-proof`, { image, utr: utr.trim(), note: note.trim() || undefined }),
+    mutationFn: () => api.post(`/payments/${purchaseId}/manual-proof`, { images, utr: utr.trim(), note: note.trim() || undefined }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['me-purchases'] }); onSubmitted(); },
   });
+  // Each image is kept small so that five fit in one request.
+  const addFiles = async (files: File[]) => {
+    setReading(true);
+    const errs: string[] = [];
+    const next = [...images];
+    for (const f of files) {
+      if (next.length >= MAX_SHOTS) { errs.push(`You can upload up to ${MAX_SHOTS} screenshots.`); break; }
+      try {
+        const url = await imageToDataUrl(f, 1600, 0.8, 700 * 1024);
+        if (next.includes(url)) continue;
+        if ([...next, url].reduce((n, x) => n + x.length, 0) > 7_500_000) { errs.push('These screenshots are too large together. Remove one and try again.'); break; }
+        next.push(url);
+      } catch (err) { errs.push(`${f.name}: ${(err as Error).message}`); }
+    }
+    setImages(next);
+    setFileErr(errs.join(' '));
+    setReading(false);
+  };
   const upiLink = info.upiId
     ? `upi://pay?${new URLSearchParams({ pa: info.upiId, pn: info.payeeName || 'SKILLSEARN', am: amount.toFixed(2), cu: 'INR', tn: `${packageName} package` }).toString()}`
     : '';
@@ -193,7 +223,7 @@ function ManualPayment({ purchaseId, amount, packageName, info, onSubmitted }: {
   if (!info.qrUrl && !info.upiId && !hasBank) {
     return (
       <div className="mt-5">
-        <Alert tone="amber">UPI / bank transfer details are being updated. Please use <b>Pay online</b> above, or try this option again later.</Alert>
+        <Alert tone="amber">UPI / bank transfer details are being updated. Please try again later or contact support.</Alert>
       </div>
     );
   }
@@ -239,26 +269,37 @@ function ManualPayment({ purchaseId, amount, packageName, info, onSubmitted }: {
         className="space-y-4 rounded-xl border border-slate-200 p-4"
         onSubmit={(e: FormEvent) => { e.preventDefault(); submit.mutate(); }}
       >
-        <p className="text-sm font-semibold text-slate-900">Step 2 · Upload payment screenshot</p>
-        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 p-4 text-center text-sm text-slate-600 hover:border-brand-400">
-          {image ? <img src={image} alt="Payment screenshot" className="max-h-64 rounded object-contain" /> : <ImagePlus className="h-8 w-8 text-slate-400" />}
-          <span className="font-medium text-brand-700">{image ? 'Change screenshot' : 'Choose screenshot'}</span>
-          <span className="text-xs text-slate-500">PNG / JPG · must show amount, UTR and date</span>
-          <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={async (e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (!f) return;
-            setFileErr('');
-            try { setImage(await imageToDataUrl(f)); } catch (err) { setFileErr((err as Error).message); }
-          }} />
-        </label>
+        <p className="text-sm font-semibold text-slate-900">Step 2 · Upload payment screenshots</p>
+        {images.length > 0 && (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {images.map((src, n) => (
+              <li key={src} className="relative">
+                <img src={src} alt={`Payment screenshot ${n + 1}`} className="h-40 w-full rounded-lg border border-slate-200 bg-slate-50 object-contain" />
+                <button type="button" aria-label={`Remove screenshot ${n + 1}`} onClick={() => setImages((l) => l.filter((x) => x !== src))}
+                  className="absolute right-1 top-1 rounded-full bg-slate-900/80 p-1.5 text-white hover:bg-rose-600"><X className="h-4 w-4" /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {images.length < MAX_SHOTS && (
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 p-4 text-center text-sm text-slate-600 hover:border-brand-400">
+            <ImagePlus className="h-8 w-8 text-slate-400" />
+            <span className="font-medium text-brand-700">{reading ? 'Adding…' : images.length ? 'Add more screenshots' : 'Choose screenshots'}</span>
+            <span className="text-xs text-slate-500">PNG / JPG · up to {MAX_SHOTS} · must show amount, UTR and date</span>
+            <input type="file" multiple accept="image/png,image/jpeg,image/webp" className="hidden" disabled={reading} onChange={async (e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = '';
+              if (files.length) await addFiles(files);
+            }} />
+          </label>
+        )}
         {fileErr && <Alert>{fileErr}</Alert>}
         <Field label="UTR / Transaction ID" hint="12-digit UPI reference number or bank UTR from your payment app">
           <Input value={utr} onChange={(e) => setUtr(e.target.value.replace(/\s/g, ''))} placeholder="e.g. 431234567890" required minLength={6} maxLength={40} />
         </Field>
         <Field label="Note (optional)"><Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. paid from father's account" /></Field>
         {submit.error && <Alert>{(submit.error as Error).message}</Alert>}
-        <Button type="submit" size="lg" className="w-full" disabled={!image || utr.trim().length < 6} loading={submit.isPending}>Submit for verification</Button>
+        <Button type="submit" size="lg" className="w-full" disabled={!images.length || reading || utr.trim().length < 6} loading={submit.isPending}>Submit for verification</Button>
         <p className="text-center text-xs text-slate-500">Your package is activated after the admin verifies the payment (usually within a few hours).</p>
       </form>
     </div>

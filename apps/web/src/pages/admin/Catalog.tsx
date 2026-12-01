@@ -184,8 +184,8 @@ function CourseForm({ initial, onDone }: { initial: CourseFormValue; onDone: () 
   const save = useMutation({
     mutationFn: (status?: Exclude<CourseStatus, 'archived'>) => {
       const body = {
-        title: c.title, slug: c.slug, description: c.description || undefined, thumbnailUrl: c.thumbnailUrl || undefined,
-        category: c.category.trim() || undefined, duration: c.duration.trim() || undefined,
+        title: c.title, slug: c.slug, description: c.description.trim() || null, thumbnailUrl: c.thumbnailUrl.trim() || null,
+        category: c.category.trim() || null, duration: c.duration.trim() || null,
         minPackageLevel: Number(c.minPackageLevel), sort: Number(c.sort), status,
       };
       return c.id ? api.patch(`/admin/courses/${c.id}`, body) : api.post('/admin/courses', body);
@@ -325,10 +325,10 @@ export function AdminCourseEdit() {
   const course = useQuery({ queryKey: ['admin-course', id], queryFn: () => api.get<AdminCourse & { lessons: Lesson[] }>(`/admin/courses/${id}`) });
   const [lesson, setLesson] = useState<LessonForm | null>(null);
   const [another, setAnother] = useState(false);
-  const refreshCourse = () => qc.invalidateQueries({ queryKey: ['admin-course', id] });
+  const refreshCourse = () => { void qc.invalidateQueries({ queryKey: ['admin-courses'] }); return qc.invalidateQueries({ queryKey: ['admin-course', id] }); };
   const saveLesson = useMutation({
     mutationFn: (l: LessonForm) => {
-      const body = { title: l.title.trim(), videoUrl: l.videoUrl.trim() || null, content: l.content || undefined, durationMinutes: Number(l.durationMinutes) || undefined, sort: Number(l.sort), isPreview: l.isPreview };
+      const body = { title: l.title.trim(), videoUrl: l.videoUrl.trim() || null, content: l.content || null, durationMinutes: Number(l.durationMinutes) || null, sort: Number(l.sort), isPreview: l.isPreview };
       return l.id ? api.patch(`/admin/lessons/${l.id}`, body) : api.post(`/admin/courses/${id}/lessons`, body);
     },
     onSuccess: (_r, l) => {

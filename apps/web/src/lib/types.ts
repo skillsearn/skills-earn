@@ -25,8 +25,9 @@ export interface Me {
   fullName: string;
   email: string;
   mobile: string;
-  referralCode: string;
-  referralLink: string;
+  /** null until a package is active */
+  referralCode: string | null;
+  referralLink: string | null;
   role: 'user' | 'admin';
   status: 'active' | 'suspended';
   packageActivatedAt: string | null;
@@ -80,8 +81,8 @@ export interface TeamSummary {
   active: number;
   inactive: number;
   byDepth: Record<string, number>;
-  referralCode?: string;
-  referralLink?: string;
+  referralCode?: string | null;
+  referralLink?: string | null;
 }
 
 export interface WithdrawalSchedule {
@@ -127,6 +128,7 @@ export interface Purchase {
   manualNote?: string | null;
   manualSubmittedAt?: string | null;
   proofUrl?: string | null;
+  proofUrls?: string[];
   package: { name: string; level: number } | null;
   fromPackage: { name: string; level: number } | null;
   user?: { id?: string; userCode: string; fullName: string; mobile: string; email?: string };
@@ -311,4 +313,5 @@ export interface Leaderboard {
   participants: number;
   entries: LeaderboardEntry[];
   me: { rank: number; total: number } | null;
+  topDirect?: Omit<LeaderboardEntry, 'rank'> | null;
 }

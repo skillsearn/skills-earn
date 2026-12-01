@@ -170,7 +170,10 @@ export class AdminService {
     ]);
     const { ancestors: _a, ...rest } = profile as Record<string, unknown> & { payout_details?: Record<string, string> | null };
     const withProof = await Promise.all(
-      (purchases as { manual_proof_path: string | null }[]).map(async (p) => ({ ...p, proof_url: await this.uploads.signedUrl(p.manual_proof_path) })),
+      (purchases as { manual_proof_path: string | null; manual_proof_paths?: string[] | null }[]).map(async (p) => {
+        const urls = await this.uploads.proofUrls(p);
+        return { ...p, proof_url: urls[0] ?? null, proof_urls: urls };
+      }),
     );
     return {
       profile: toCamel({

@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatINR, packageColor, pct } from '../../lib/format';
-import { useCachedGet } from '../../lib/hooks';
+import { LIVE, useCachedGet, usePublicSettings } from '../../lib/hooks';
 import type { Package } from '../../lib/types';
 import { imageUrl } from '../../lib/video';
 import { SafeImg, Spinner } from '../../components/ui';
@@ -104,7 +104,8 @@ function SectionTitle({ eyebrow, title, sub }: { eyebrow: string; title: string;
 
 export default function Home() {
   const packages = useCachedGet<Package[]>('packages', '/packages');
-  const courses = useCachedGet<CatalogCourse[]>('catalog', '/courses/catalog');
+  const courses = useCachedGet<CatalogCourse[]>('catalog', '/courses/catalog', LIVE);
+  const online = usePublicSettings(true).data?.onlinePayment?.enabled === true;
   const list = courses.data ?? [];
   const plans = (packages.data ?? []).slice().sort((a, b) => a.level - b.level);
   const planName = (lvl: number) => plans.find((p) => p.level === lvl)?.name ?? `Level ${lvl}`;
@@ -205,7 +206,7 @@ export default function Home() {
             [Smartphone, 'Learn on any device', 'Phone, tablet or laptop'],
             [PlayCircle, 'Video lessons', 'Watch anytime, rewatch anytime'],
             [TrendingUp, 'Track progress', 'See what you have completed'],
-            [ShieldCheck, 'Secure payments', 'UPI, cards, net banking'],
+            [ShieldCheck, 'Secure payments', online ? 'UPI, cards, net banking' : 'UPI or bank transfer'],
           ].map(([Icon, t, d]) => {
             const I = Icon as typeof BookOpen;
             return (
@@ -292,7 +293,7 @@ export default function Home() {
             </div>
           )}
           <p className="mt-8 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-sm text-slate-500">
-            <CreditCard className="h-4 w-4" /> Pay online with UPI, cards or net banking, or by UPI / bank transfer.
+            <CreditCard className="h-4 w-4" /> {online ? 'Pay online with UPI, cards or net banking, or by UPI / bank transfer.' : 'Pay by UPI or bank transfer.'}
           </p>
         </div>
       </section>
@@ -303,7 +304,7 @@ export default function Home() {
         <ol className="grid gap-5 sm:grid-cols-3">
           {[
             [Gem, 'Choose a plan', 'Pick Gold, Platinum or Diamond based on the courses you want.'],
-            [CreditCard, 'Pay securely', 'Pay online or by UPI / bank transfer. Your courses unlock once payment is verified.'],
+            [CreditCard, 'Pay securely', `${online ? 'Pay online or by' : 'Pay by'} UPI / bank transfer. Your courses unlock once payment is verified.`],
             [PlayCircle, 'Start learning', 'Watch lessons, mark them complete and apply your new skills.'],
           ].map(([Icon, t, d], i) => {
             const I = Icon as typeof BookOpen;
@@ -325,8 +326,8 @@ export default function Home() {
           <SectionTitle eyebrow="FAQ" title="Frequently asked questions" />
           <div className="space-y-3">
             {[
-              ['When do my courses unlock?', 'Online payments unlock your courses instantly. UPI / bank transfer payments unlock as soon as our team verifies your payment screenshot.'],
-              ['Which payment methods can I use?', 'UPI, debit/credit cards and net banking through our secure payment gateway, or a direct UPI / bank transfer.'],
+              ['When do my courses unlock?', `${online ? 'Online payments unlock your courses instantly. ' : ''}UPI / bank transfer payments unlock as soon as our team verifies your payment screenshot.`],
+              ['Which payment methods can I use?', online ? 'UPI, debit/credit cards and net banking through our secure payment gateway, or a direct UPI / bank transfer.' : 'UPI or direct bank transfer.'],
               ['Can I learn on my phone?', 'Yes. The platform works in any mobile or desktop browser. No app download needed.'],
               ['Can I upgrade my plan later?', 'Yes. Upgrade anytime within the upgrade period shown in your dashboard by paying only the price difference.'],
               ['Do higher plans include the lower plan courses?', 'Yes. Every plan includes all courses from the plans below it.'],

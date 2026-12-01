@@ -41,7 +41,7 @@ interface AdminDashboard {
 /** The admin's own code is the root of the referral tree: members who have no sponsor join with it. */
 function AdminReferralCard() {
   const { me } = useAuth();
-  if (!me?.referralCode) return null;
+  if (!me?.referralCode || !me.referralLink) return null;
   return (
     <Card title={<span className="flex items-center gap-2"><Share2 className="h-4 w-4 text-brand-600" /> Admin referral code</span>}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -81,9 +81,9 @@ export function AdminPayments() {
             {(p.proofUrl || p.manualUtr) && (
               <div className="grid gap-4 rounded-lg border border-sky-200 bg-sky-50/50 p-4 sm:grid-cols-2">
                 <div>
-                  <h4 className="mb-2 text-sm font-semibold">Payment screenshot</h4>
+                  <h4 className="mb-2 text-sm font-semibold">Payment screenshot{(p.proofUrls?.length ?? 0) > 1 ? `s (${p.proofUrls!.length})` : ''}</h4>
                   {p.proofUrl
-                    ? <a href={p.proofUrl} target="_blank" rel="noreferrer" title="Open full size"><img src={p.proofUrl} alt="Payment screenshot" className="max-h-96 w-full rounded-lg border border-slate-200 bg-white object-contain" /></a>
+                    ? <div className="space-y-2">{(p.proofUrls ?? [p.proofUrl]).map((u, n) => <a key={u} href={u} target="_blank" rel="noreferrer" title="Open full size" className="block"><img src={u} alt={`Payment screenshot ${n + 1}`} className="max-h-96 w-full rounded-lg border border-slate-200 bg-white object-contain" /></a>)}</div>
                     : <p className="text-sm text-slate-500">Image unavailable.</p>}
                 </div>
                 <div>

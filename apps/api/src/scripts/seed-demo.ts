@@ -36,11 +36,10 @@ async function main() {
       const { data, error } = await db.auth.admin.createUser({ email, password: PASSWORD, email_confirm: true });
       if (error || !data.user) throw error;
       id = data.user.id;
-      const { data: prof, error: e2 }: { data: any; error: any } = await db.rpc('create_profile', {
+      const { error: e2 } = await db.rpc('create_profile', {
         p_id: id, p_full_name: u.name, p_email: email, p_mobile: u.mobile, p_sponsor_code: sponsorCode, p_ip: null,
       });
       if (e2) throw e2;
-      code = prof.referral_code;
 
       const pkg = bySlug.get(u.pkg)!;
       const { data: purchase, error: e3 } = await db
@@ -53,6 +52,8 @@ async function main() {
         p_purchase_id: purchase.id, p_provider: 'manual', p_payment_id: `demo_${u.key}`, p_verified_by: null,
       });
       if (e4) throw e4;
+      // The referral code is generated when the package activates.
+      code = (await db.from('profiles').select('referral_code').eq('id', id).single()).data?.referral_code;
       console.log(`✓ ${u.name.padEnd(14)} ${email}  (${u.pkg})`);
     } else {
       console.log(`• ${u.name} already exists`);

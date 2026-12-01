@@ -25,8 +25,11 @@ begin
       else null end;
     v_p := create_profile(v_id, initcap(n), n || '@test.local', '+9190000000' || array_position(v_names, n), v_sponsor);
     insert into ids values (n, v_id);
+    -- A sponsor needs an active package (0011): activate while building the tree, reset below.
+    update profiles set active_package_id = (select id from packages where slug = 'gold') where id = v_id;
   end loop;
 
+  update profiles set active_package_id = null where id in (select id from ids);
   -- beneficiaries' packages: upline Diamond, rahul Platinum, amit Gold, rohit Gold
   update profiles set active_package_id = (select id from packages where slug = 'diamond')  where id = (select id from ids where name = 'upline');
   update profiles set active_package_id = (select id from packages where slug = 'platinum') where id = (select id from ids where name = 'rahul');

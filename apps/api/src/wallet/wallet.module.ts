@@ -47,7 +47,7 @@ export class WalletService {
       this.settings.publicView(),
       this.supabase.db
         .from('profiles')
-        .select('user_code, full_name, referral_code, status, package_activated_at, active_package:packages!profiles_active_package_id_fkey(name, level, max_generations)')
+        .select('user_code, full_name, status, package_activated_at, active_package:packages!profiles_active_package_id_fkey(name, level, max_generations)')
         .eq('id', user.id)
         .single()
         .then(unwrap),

@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common';
 import { PartialType } from '@nestjs/mapped-types';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { SkipThrottle } from '@nestjs/throttler';
 import { AuthUser, ClientIp, CurrentUser, Public, Roles } from '../common/auth';
 import { AuditService } from '../common/audit.service';
 import { SupabaseService, toHttpError, unwrap } from '../common/supabase.service';
@@ -246,11 +247,34 @@ export class CoursesService {
     return { ok: true, result: 'deleted', enrolments: 0 };
   }
 
+  /**
+   * Rejects YouTube videos that cannot play on the website (deleted, or embedding switched off by the owner).
+   * Only a definite answer blocks saving: if YouTube is unreachable or rate-limits us, the video is accepted.
+   */
+  private async assertPlayable(url: string | null | undefined) {
+    const id = /^https?:\/\/(?:(?:www|m|music)\.)?(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/|v\/))([\w-]{11})(?![\w-])/.exec(url?.trim() ?? '')?.[1];
+    if (!id) return;
+    const watch = encodeURIComponent(`https://www.youtube.com/watch?v=${id}`);
+    const status = await fetch(`https://www.youtube.com/oembed?format=json&url=${watch}`, { signal: AbortSignal.timeout(5000) })
+      .then((r) => r.status, () => 0);
+    if (status === 401) {
+      throw new BadRequestException({ code: 'VIDEO_NOT_EMBEDDABLE', message: 'This video is private or its owner does not allow it to play on other websites. Allow embedding in YouTube Studio or use another video.' });
+    }
+    if (status === 400 || status === 404) {
+      throw new BadRequestException({ code: 'VIDEO_NOT_FOUND', message: 'This YouTube video does not exist. Check the link.' });
+    }
+  }
+
   async addLesson(courseId: string, dto: LessonDto) {
+    await this.assertPlayable(dto.videoUrl);
     return toCamel(unwrap(await this.supabase.db.from('lessons').insert({ ...mapRow(dto, LESSON_MAP), course_id: courseId }).select().single()));
   }
 
   async updateLesson(id: string, dto: UpdateLessonDto) {
+    if (dto.videoUrl) {
+      const { data } = await this.supabase.db.from('lessons').select('video_url').eq('id', id).maybeSingle();
+      if (data?.video_url !== dto.videoUrl) await this.assertPlayable(dto.videoUrl);
+    }
     return toCamel(unwrap(await this.supabase.db.from('lessons').update(mapRow(dto, LESSON_MAP)).eq('id', id).select().single()));
   }
 
@@ -278,6 +302,7 @@ export class CoursesController {
   constructor(private readonly courses: CoursesService) {}
 
   @Public()
+  @SkipThrottle()
   @Get('courses/catalog')
   catalog() {
     return this.courses.catalog();

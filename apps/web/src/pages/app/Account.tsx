@@ -109,7 +109,7 @@ export function Profile() {
               ['User ID', me.userCode],
               ['Email', me.email],
               ['Mobile', me.mobile],
-              ['Referral code', me.referralCode],
+              ['Referral code', me.referralCode ?? 'Unlocks after plan purchase'],
               ['Direct referrer', me.sponsor ? `${me.sponsor.fullName} (${me.sponsor.userCode})` : '—'],
               ['Member since', formatDate(me.createdAt)],
             ]}

@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Circle, ExternalLink, Lock, PlayCircle } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeft, CheckCircle2, Circle, Lock, PlayCircle, Youtube } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Badge, Button, Card, Empty, PageHeader, SafeImg, Spinner } from '../../components/ui';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
+import { LIVE } from '../../lib/hooks';
 import type { CourseSummary, Lesson } from '../../lib/types';
 import { embedUrl, imageUrl, youtubeId, youtubeThumb, youtubeWatchUrl } from '../../lib/video';
 
 export function Courses() {
-  const { data, isLoading } = useQuery({ queryKey: ['courses'], queryFn: () => api.get<CourseSummary[]>('/courses') });
+  const { data, isLoading } = useQuery({ queryKey: ['courses'], queryFn: () => api.get<CourseSummary[]>('/courses'), ...LIVE });
   if (isLoading) return <Spinner />;
   return (
     <>
@@ -61,6 +62,7 @@ export function CourseDetail() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['course', slug],
     queryFn: () => api.get<{ title: string; description: string; locked: boolean; lessons: Lesson[] }>(`/courses/${slug}`),
+    ...LIVE,
   });
   const [activeId, setActiveId] = useState<string | null>(null);
   const complete = useMutation({
@@ -68,8 +70,13 @@ export function CourseDetail() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['course', slug] }),
   });
 
+  // Keep the chosen video selected when the admin reorders lessons during playback.
+  const firstId = (data?.lessons.find((l) => !l.locked) ?? data?.lessons[0])?.id;
+  useEffect(() => { if (firstId) setActiveId((cur) => (data!.lessons.some((l) => l.id === cur) ? cur : firstId)); }, [firstId, data]);
+
   if (isLoading) return <Spinner />;
-  if (error || !data) return <Alert>{(error as Error)?.message}</Alert>;
+  // A failed background refresh must not close the player; a removed course must.
+  if (!data || (error instanceof ApiError && error.status === 404)) return <Alert>{(error as Error)?.message}</Alert>;
   const active = data.lessons.find((l) => l.id === activeId) ?? data.lessons.find((l) => !l.locked) ?? data.lessons[0];
   const embed = active?.videoUrl ? embedUrl(active.videoUrl) : null;
   const watchUrl = active && !active.locked ? youtubeWatchUrl(active.videoUrl) : null;
@@ -101,7 +108,7 @@ export function CourseDetail() {
                 {watchUrl && (
                   <a href={watchUrl} target="_blank" rel="noopener noreferrer"
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white hover:bg-red-700">
-                    <ExternalLink className="h-4 w-4" /> Watch on YouTube
+                    <Youtube className="h-4 w-4" /> Watch on YouTube
                   </a>
                 )}
               </div>
@@ -125,10 +132,10 @@ export function CourseDetail() {
         <Card title={`Lessons (${data.lessons.length})`} padded={false}>
           <ul className="divide-y divide-slate-100">
             {data.lessons.map((l, i) => (
-              <li key={l.id}>
+              <li key={l.id} className="flex items-center">
                 <button
                   onClick={() => { setActiveId(l.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-                  className={`flex w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-50 ${active?.id === l.id ? 'bg-brand-50' : ''}`}
+                  className={`flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left text-sm hover:bg-slate-50 ${active?.id === l.id ? 'bg-brand-50' : ''}`}
                 >
                   {l.locked ? <Lock className="h-4 w-4 shrink-0 text-slate-400" /> : l.completed ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" /> : <Circle className="h-4 w-4 shrink-0 text-slate-300" />}
                   {youtubeId(l.videoUrl) && <SafeImg src={youtubeThumb(youtubeId(l.videoUrl)!, 'mq')} className="h-10 w-16 shrink-0 rounded object-cover" />}
@@ -137,6 +144,11 @@ export function CourseDetail() {
                     {l.durationMinutes ? <span className="block text-xs text-slate-500">{l.durationMinutes} min{l.isPreview ? ' · preview' : ''}</span> : null}
                   </span>
                 </button>
+                {!l.locked && youtubeWatchUrl(l.videoUrl) && (
+                  <a href={youtubeWatchUrl(l.videoUrl)!} target="_blank" rel="noopener noreferrer" aria-label={`Watch ${l.title} on YouTube`} title="Watch on YouTube" className="shrink-0 px-4 py-3 text-red-600 hover:text-red-700">
+                    <Youtube className="h-5 w-5" />
+                  </a>
+                )}
               </li>
             ))}
           </ul>

@@ -52,6 +52,13 @@ export class UploadsService {
     return out;
   }
 
+  /** Signed URLs of a purchase's payment screenshots (older rows only have the single path). */
+  async proofUrls(p: { manual_proof_path: string | null; manual_proof_paths?: string[] | null }): Promise<string[]> {
+    const paths = p.manual_proof_paths?.length ? p.manual_proof_paths : p.manual_proof_path ? [p.manual_proof_path] : [];
+    const urls = await this.signedUrls(paths);
+    return paths.flatMap((x) => urls.get(x) ?? []);
+  }
+
   async remove(path: string | null | undefined) {
     if (path) await this.supabase.db.storage.from(BUCKET).remove([path]).catch(() => undefined);
   }

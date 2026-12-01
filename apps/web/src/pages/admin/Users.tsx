@@ -56,7 +56,7 @@ export function AdminUsers() {
           onRowClick={(u) => navigate(`/admin/users/${u.id}`)}
           columns={[
             { key: 'u', header: 'User', render: (u) => <div><p className="font-medium text-slate-900">{u.fullName} {u.role === 'admin' && <Badge tone="brand">admin</Badge>}</p><p className="text-xs text-slate-500">{u.userCode} · {u.mobile}</p></div> },
-            { key: 'code', header: 'Referral code', render: (u) => <span className="font-mono text-xs">{u.referralCode}</span> },
+            { key: 'code', header: 'Referral code', render: (u) => <span className="font-mono text-xs">{u.referralCode ?? '—'}</span> },
             { key: 'sp', header: 'Direct referrer', render: (u) => (u.sponsor ? `${u.sponsor.userCode}` : '—') },
             { key: 'pay', header: 'Bank / UPI', render: (u) => {
               const d = u.payoutDetails;
@@ -139,7 +139,7 @@ export function AdminUserDetail() {
               ['Full name', p.fullName], ['User ID', <span className="font-mono">{p.userCode}</span>],
               ['Email', <span className="break-all">{p.email}</span>], ['Mobile', p.mobile],
               ['Role', p.role], ['Account status', <StatusBadge status={p.status} />],
-              ['Referral code', <span className="font-mono">{p.referralCode}</span>],
+              ['Referral code', <span className="font-mono">{p.referralCode ?? '—'}</span>],
               ['Direct referrer', p.sponsor ? <Link className="text-brand-600" to={`/admin/users/${p.sponsor.id}`}>{p.sponsor.fullName} ({p.sponsor.userCode})</Link> : '—'],
               ['Registered on', formatDateTime(p.createdAt)], ['Terms accepted', formatDateTime(p.termsAcceptedAt)],
               ['Registration IP', p.registrationIp ?? '—'], ['Last login', formatDateTime(p.lastSignInAt)],
@@ -159,7 +159,7 @@ export function AdminUserDetail() {
           {purchases.filter((x) => x.proofUrl).slice(0, 4).map((x) => (
             <div key={x.id} className="mt-3 rounded-lg border border-slate-200 p-2">
               <p className="mb-1 text-xs text-slate-500">Payment screenshot · {x.package?.name} · {formatINR(x.amount)} · UTR <span className="font-mono">{x.manualUtr}</span> · <StatusBadge status={x.status} /></p>
-              <a href={x.proofUrl!} target="_blank" rel="noreferrer" title="Open full size"><img src={x.proofUrl!} alt="Payment screenshot" className="max-h-56 w-full rounded object-contain" /></a>
+              {(x.proofUrls ?? [x.proofUrl!]).map((u) => <a key={u} href={u} target="_blank" rel="noreferrer" title="Open full size"><img src={u} alt="Payment screenshot" className="mt-1 max-h-56 w-full rounded object-contain" /></a>)}
             </div>
           ))}
           {!purchases.some((x) => x.proofUrl) && <p className="mt-3 text-xs text-slate-500">No manual payment screenshot uploaded.</p>}
@@ -245,7 +245,7 @@ export function AdminUserDetail() {
             { key: 's', header: 'Payment', render: (r) => <StatusBadge status={r.status} /> },
             { key: 'c', header: 'Commission', render: (r) => <StatusBadge status={r.commissionStatus} /> },
             { key: 'r', header: 'Ref', render: (r) => <span className="font-mono text-xs">{r.providerPaymentId ?? r.manualUtr ?? '—'}</span> },
-            { key: 'sc', header: 'Screenshot', render: (r) => (r.proofUrl ? <a href={r.proofUrl} target="_blank" rel="noreferrer" className="text-sm font-medium text-brand-600">View</a> : '—') },
+            { key: 'sc', header: 'Screenshot', render: (r) => (r.proofUrl ? <span className="flex gap-2">{(r.proofUrls ?? [r.proofUrl]).map((u, n, all) => <a key={u} href={u} target="_blank" rel="noreferrer" className="text-sm font-medium text-brand-600">View{all.length > 1 ? ` ${n + 1}` : ''}</a>)}</span> : '—') },
           ]} />
         )}
         {tab === 'commissions' && (

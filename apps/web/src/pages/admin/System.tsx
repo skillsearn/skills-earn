@@ -12,6 +12,7 @@ interface Settings {
   upgrade: { windowDays: number; commissionable: boolean; commissionBaseBps: number };
   commission: { holdDays: number; directRequiresActivePackage: boolean; maxGenerations: number };
   registration: { referralRequired: boolean };
+  onlinePayment?: { enabled: boolean };
 }
 
 function useSave(key: keyof Settings) {
@@ -35,11 +36,13 @@ function SaveRow({ m }: { m: ReturnType<typeof useSave> }) {
 export function AdminSettings() {
   const { data, isLoading } = useQuery({ queryKey: ['admin-settings'], queryFn: () => api.get<Settings>('/admin/settings') });
   const [s, setS] = useState<Settings | null>(null);
-  useEffect(() => { if (data) setS(structuredClone(data)); }, [data]);
+  // Keep unsaved edits in other cards when a save refreshes the settings; only the instant toggle follows the server.
+  useEffect(() => { if (data) setS((cur) => (cur ? { ...cur, onlinePayment: data.onlinePayment } : structuredClone(data))); }, [data]);
   const saveW = useSave('withdrawal');
   const saveU = useSave('upgrade');
   const saveC = useSave('commission');
   const saveR = useSave('registration');
+  const saveO = useSave('onlinePayment');
   if (isLoading || !s) return <Spinner />;
   const w = s.withdrawal;
   const setW = (patch: Partial<Settings['withdrawal']>) => setS({ ...s, withdrawal: { ...w, ...patch } });
@@ -106,7 +109,7 @@ export function AdminSettings() {
             <Field label="Maximum generation depth" hint="Gen 1–3 follow package eligibility. Turnover income (Gen 4 up to this depth) goes to every upline with an active package. It stops by itself once amounts round to ₹0 (about Gen 20).">
               <Input type="number" min={3} max={100} value={s.commission.maxGenerations ?? 50} onChange={(e) => setS({ ...s, commission: { ...s.commission, maxGenerations: Number(e.target.value) } })} />
             </Field>
-            <Toggle checked={s.commission.directRequiresActivePackage} onChange={(v) => setS({ ...s, commission: { ...s.commission, directRequiresActivePackage: v } })} label="Direct referrer must have an active package" />
+            <p className="text-xs text-slate-500">Only members with an active package earn referral commission.</p>
             <SaveRow m={saveC} />
           </form>
         </Card>
@@ -116,6 +119,12 @@ export function AdminSettings() {
             <p className="mt-2 text-xs text-slate-500">Members without a sponsor can join with the admin referral code shown on the dashboard.</p>
             <SaveRow m={saveR} />
           </form>
+        </Card>
+        <Card title="Pay online (Razorpay)">
+          <Toggle checked={s.onlinePayment?.enabled === true} label={s.onlinePayment?.enabled ? 'Pay online is shown to members' : 'Pay online is hidden from members'}
+            onChange={(v) => { if (!saveO.isPending) saveO.mutate({ enabled: v }); }} />
+          <p className="mt-2 text-xs text-slate-500">{saveO.isPending ? 'Saving…' : 'Saves at once. Open checkout pages update within about 15 seconds.'}</p>
+          {saveO.error && <div className="mt-2"><Alert>{(saveO.error as Error).message}</Alert></div>}
         </Card>
         <ManualPaymentCard />
       </div>

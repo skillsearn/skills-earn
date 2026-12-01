@@ -18,6 +18,7 @@ interface Board {
   participants: number;
   entries: { rank: number; userId: string; name: string; userCode: string; avatarPath: string | null; total: number }[];
   me: { rank: number; total: number } | null;
+  topDirect?: { userId: string; name: string; userCode: string; avatarPath: string | null; total: number } | null;
 }
 
 /** Earnings ranking (daily / weekly / monthly, IST). Periods roll over by themselves; offset > 0 is history. */
@@ -30,7 +31,8 @@ export class LeaderboardService {
 
   async get(user: AuthUser, q: LeaderboardQuery) {
     const board = await this.supabase.rpc<Board>('leaderboard', { p_period: q.period, p_offset: q.offset ?? 0, p_limit: 50, p_user: user.id });
-    const urls = await this.uploads.signedUrls(board.entries.map((e) => e.avatarPath), 6 * 3600);
+    const td = board.topDirect;
+    const urls = await this.uploads.signedUrls([...board.entries.map((e) => e.avatarPath), td?.avatarPath], 6 * 3600);
     return {
       ...board,
       entries: board.entries.map(({ avatarPath, ...e }) => ({
@@ -39,6 +41,9 @@ export class LeaderboardService {
         avatarUrl: avatarPath ? urls.get(avatarPath) ?? null : null,
         isMe: e.userId === user.id,
       })),
+      topDirect: td
+        ? { userId: td.userId, name: td.name, userCode: td.userCode, total: Number(td.total), avatarUrl: urls.get(td.avatarPath ?? '') ?? null, isMe: td.userId === user.id }
+        : null,
       me: board.me ? { rank: board.me.rank, total: Number(board.me.total) } : null,
     };
   }
